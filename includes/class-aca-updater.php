@@ -499,10 +499,15 @@ class ACA_Updater {
 	 * @param array  $data
 	 */
 	public function flush_cache( $upgrader, $data ) {
-		if ( empty( $data['plugins'] ) || ! is_array( $data['plugins'] ) ) {
-			return;
+		$plugins = array();
+		if ( ! empty( $data['plugins'] ) && is_array( $data['plugins'] ) ) {
+			$plugins = $data['plugins'];
 		}
-		if ( in_array( self::get_plugin_basename(), $data['plugins'], true ) ) {
+		if ( ! empty( $data['plugin'] ) ) {
+			$plugins[] = $data['plugin'];
+		}
+
+		if ( in_array( self::get_plugin_basename(), $plugins, true ) ) {
 			delete_transient( self::CACHE_KEY );
 		}
 	}
