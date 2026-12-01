@@ -36,9 +36,10 @@ class ACA_Editor {
 		foreach ( $builtin as $key => $item ) {
 			if ( in_array( $key, (array) $settings['enabled_features'], true ) ) {
 				$features[] = array(
-					'key'   => $key,
-					'label' => $item['label'],
+					'key'       => $key,
+					'label'     => $item['label'],
 					'needsLang' => ( 'translate' === $key ),
+					'apply'     => isset( $item['apply'] ) ? $item['apply'] : 'body',
 				);
 			}
 		}
@@ -46,20 +47,47 @@ class ACA_Editor {
 		$custom_list = array();
 		foreach ( $customs as $id => $item ) {
 			$custom_list[] = array(
-				'key'   => 'custom_' . $id,
-				'label' => $item['name'],
+				'key'       => 'custom_' . $id,
+				'label'     => $item['name'],
 				'needsLang' => false,
+				'apply'     => 'body',
 			);
 		}
 
+		$style_map = ACA_Prompts::get_styles();
+		$style_options = array();
+		foreach ( $style_map as $key => $label ) {
+			$style_options[] = array(
+				'value' => $key,
+				'label' => $label,
+			);
+		}
+
+		$default_style = isset( $settings['default_style'] ) ? $settings['default_style'] : 'default';
+		if ( ! isset( $style_map[ $default_style ] ) ) {
+			$default_style = 'default';
+		}
+
+		$updater           = ACA_Updater::instance();
+		$update_available  = $updater->is_update_available();
+		$latest            = $update_available ? $updater->get_latest_release() : null;
+
 		return array(
-			'ajaxUrl'      => admin_url( 'admin-ajax.php' ),
-			'settingsUrl'  => admin_url( 'options-general.php?page=aca-settings' ),
-			'nonce'        => wp_create_nonce( 'aca_editor_nonce' ),
-			'configured'   => $this->is_configured(),
-			'features'     => $features,
-			'customPrompts'=> $custom_list,
-			'i18n'         => array(
+			'ajaxUrl'       => admin_url( 'admin-ajax.php' ),
+			'settingsUrl'   => admin_url( 'options-general.php?page=aca-settings' ),
+			'nonce'         => wp_create_nonce( 'aca_editor_nonce' ),
+			'configured'    => $this->is_configured(),
+			'features'      => $features,
+			'customPrompts' => $custom_list,
+			'styles'        => $style_options,
+			'defaultStyle'  => $default_style,
+			'version'       => ACA_VERSION,
+			'update'        => array(
+				'available' => $update_available,
+				'version'   => ( $latest && ! is_wp_error( $latest ) ) ? $latest['version'] : '',
+				'url'       => admin_url( 'plugins.php' ),
+			),
+			'i18n'          => array(
 				'panelTitle'      => __( 'AI 文章润色助手', 'ai-content-assistant' ),
 				'goSettings'      => __( '前往设置页配置', 'ai-content-assistant' ),
 				'selectFeature'   => __( '请选择要执行的操作', 'ai-content-assistant' ),
@@ -68,22 +96,33 @@ class ACA_Editor {
 				'applyResult'     => __( '应用结果', 'ai-content-assistant' ),
 				'applyToExcerpt'  => __( '填入摘要框', 'ai-content-assistant' ),
 				'applyToTitle'    => __( '填入标题', 'ai-content-assistant' ),
+				'applyToMeta'     => __( '写入 SEO 描述', 'ai-content-assistant' ),
+				'applyToTags'     => __( '写入文章标签', 'ai-content-assistant' ),
 				'regenerate'      => __( '换一个', 'ai-content-assistant' ),
 				'summaryHint'     => __( '生成的是摘要，点击下方按钮会填入"摘要"输入框，而不是替换正文。', 'ai-content-assistant' ),
+				'metaHint'        => __( '这是搜索引擎结果页用的描述。点击下方按钮会直接写入 Yoast / Rank Math / AIOSEO 的描述字段（都没有则存为插件自定义字段并同步到摘要）。', 'ai-content-assistant' ),
+				'tagsHint'        => __( '这些是建议的文章标签。点击下方按钮会追加到文章已有标签上，不会覆盖原有标签。', 'ai-content-assistant' ),
 				'seoTitleHint'    => __( '生成的是候选标题，点击下方按钮会填入文章标题，不满意可以点"换一个"重新生成。', 'ai-content-assistant' ),
 				'bodyApplyNotice' => __( '正文类结果会以新段落追加到正文末尾，不会覆盖你已有的内容，可放心应用。', 'ai-content-assistant' ),
-				'scopeBodyNotice' => __( '摘要和标题建议会根据全文来生成，不受上面"处理选中/全文"范围影响。', 'ai-content-assistant' ),
+				'copyOnlyHint'    => __( '这类结果只作参考，不会自动改动文章，可以直接复制走。', 'ai-content-assistant' ),
+				'scopeBodyNotice' => __( '摘要、Meta 描述、标题、标签和诊断都基于全文生成，不受上面"处理选中/全文"范围影响。', 'ai-content-assistant' ),
 				'noExcerptBox'    => __( '当前文章类型没有启用摘要输入框，先在"屏幕选项"里勾选"摘要"，或者手动复制下方内容。', 'ai-content-assistant' ),
 				'copyResult'      => __( '复制', 'ai-content-assistant' ),
 				'discard'         => __( '丢弃', 'ai-content-assistant' ),
+				'copied'          => __( '已复制', 'ai-content-assistant' ),
 				'error'           => __( '出错了：', 'ai-content-assistant' ),
+				'saving'          => __( '正在保存…', 'ai-content-assistant' ),
 				'notConfigured'   => __( '插件尚未配置 AI 服务商，请管理员前往设置页配置。', 'ai-content-assistant' ),
 				'moreFeatures'    => __( '更多功能', 'ai-content-assistant' ),
 				'translateTo'     => __( '翻译为', 'ai-content-assistant' ),
+				'styleLabel'      => __( '写作风格', 'ai-content-assistant' ),
 				'quotaExceeded'   => __( '今日调用次数已达上限，请明天再试。', 'ai-content-assistant' ),
 				'runOnSelection'  => __( '处理选中', 'ai-content-assistant' ),
 				'runOnFull'       => __( '处理全文', 'ai-content-assistant' ),
 				'usedTokens'      => __( '本次消耗 {tokens} tokens', 'ai-content-assistant' ),
+				'usedCost'        => __( '约 {cost}', 'ai-content-assistant' ),
+				'translateNeedsLang' => __( '请先填写目标语言', 'ai-content-assistant' ),
+				'updateAvailable' => __( '插件有新版本 {version} 可用', 'ai-content-assistant' ),
 			),
 		);
 	}
@@ -136,7 +175,7 @@ class ACA_Editor {
 		wp_localize_script( 'aca-classic-editor', 'ACA_DATA', $this->get_shared_localize_data() );
 	}
 
-	// 设置页自己的样式脚本（tab切换、测试连接按钮）
+	// 设置页自己的样式脚本（tab切换、测试连接按钮、检查更新）
 	public function enqueue_settings_assets( $hook ) {
 		if ( 'settings_page_aca-settings' !== $hook ) {
 			return;

@@ -5,11 +5,17 @@
 ( function ( $ ) {
 	'use strict';
 
-	// 只有这三个 tab 里的内容才是"设置表单"的一部分，Prompt模板/使用记录
+	// 只有这几个 tab 里的内容才是"设置表单"的一部分，Prompt模板/使用记录
 	// 是各自独立的表单/展示，跟主表单的"保存设置"按钮没关系，切过去就得把按钮藏起来，
 	// 不然点了没反应
-	var SETTINGS_TABS = [ 'provider', 'features', 'advanced' ];
+	var SETTINGS_TABS = [ 'provider', 'features', 'advanced', 'update' ];
 	var ACA_TAB_KEY = 'aca_settings_tab';
+
+	// 从"立即检查更新"跳回来时会带 ?aca_tab=update，优先用它
+	function tabFromQuery() {
+		var match = window.location.search.match( /[?&]aca_tab=([^&]+)/ );
+		return match ? decodeURIComponent( match[1] ) : '';
+	}
 
 	function activateTab( tab, remember ) {
 		var $nav = $( '.nav-tab-wrapper .nav-tab[data-tab="' + tab + '"]' );
@@ -59,13 +65,19 @@
 		}
 		$( window ).on( 'hashchange', syncHashToTab );
 
-		// 恢复上次离开时的 tab（兼容从设置页子页面跳转回来的场景）
-		try {
-			var lastTab = window.localStorage.getItem( ACA_TAB_KEY );
-			if ( lastTab ) {
-				activateTab( lastTab, false );
-			}
-		} catch ( err ) { /* ignore */ }
+		// 恢复上次离开时的 tab（兼容从设置页子页面跳转回来的场景）；
+		// 带 ?aca_tab= 的时候以参数为准，比如刚点完"立即检查更新"
+		var forcedTab = tabFromQuery();
+		if ( forcedTab ) {
+			activateTab( forcedTab, false );
+		} else {
+			try {
+				var lastTab = window.localStorage.getItem( ACA_TAB_KEY );
+				if ( lastTab ) {
+					activateTab( lastTab, false );
+				}
+			} catch ( err ) { /* ignore */ }
+		}
 
 		// 模型快捷填充
 		$( '.aca-model-preset' ).on( 'click', function () {

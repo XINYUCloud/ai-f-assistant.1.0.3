@@ -3,7 +3,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-// 使用记录：谁在哪篇文章用了什么功能、花了多少 token，都记这张表里
+// 使用记录：谁在哪篇文章用了什么功能、花了多少 token、折合多少钱，都记这张表里
 // TODO: 后面数据量大了这张表可能得加个按月分表，先不折腾
 class ACA_Logger {
 
@@ -27,135 +27,12 @@ class ACA_Logger {
 		}
 	}
 
-	// 仪表盘首页加一张概览卡片，一眼看到今天用了多少次、配没配好
-	public function register_dashboard_widget() {
-		if ( ! current_user_can( 'edit_posts' ) ) {
-			return;
-		}
-
-		wp_add_dashboard_widget(
-			'aca_dashboard_widget',
-			__( 'AI 文章润色助手', 'ai-content-assistant' ),
-			array( $this, 'render_dashboard_widget' )
-		);
-	}
-
-	public function render_dashboard_widget() {
-		global $wpdb;
-		$table = self::table_name();
-
-		$settings    = ACA_Settings::get_settings();
-		$configured  = ! empty( $settings['api_base_url'] ) && ! empty( $settings['api_key_encrypted'] );
-
-		$today_start  = current_time( 'Y-m-d' ) . ' 00:00:00';
-		$today_calls  = (int) $wpdb->get_var(
-			$wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE status = 'success' AND created_at >= %s", $today_start )
-		);
-		$total_calls  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE status = 'success'" );
-		$total_tokens = (int) $wpdb->get_var( "SELECT SUM(total_tokens) FROM {$table} WHERE status = 'success'" );
-
-		$recent_failed = (int) $wpdb->get_var(
-			$wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE status = 'failed' AND created_at >= %s", $today_start )
-		);
-
-		// 近7天每日成功调用数，画一个简单的 mini 柱状图
-		$trend      = array();
-		$last7_days = array();
-		for ( $i = 6; $i >= 0; $i-- ) {
-			$day = wp_date( 'Y-m-d', strtotime( '-' . $i . ' days', current_time( 'timestamp' ) ) );
-			$last7_days[ $day ] = 0;
-		}
-		$week_start = wp_date( 'Y-m-d', strtotime( '-6 days', current_time( 'timestamp' ) ) );
-		$trend_rows = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT DATE(created_at) AS d, COUNT(*) AS c FROM {$table} WHERE status = 'success' AND created_at >= %s GROUP BY DATE(created_at)",
-				$week_start . ' 00:00:00'
-			),
-			ARRAY_A
-		);
-		if ( is_array( $trend_rows ) ) {
-			foreach ( $trend_rows as $r ) {
-				if ( isset( $last7_days[ $r['d'] ] ) ) {
-					$last7_days[ $r['d'] ] = (int) $r['c'];
-				}
-			}
-		}
-		$max_trend = max( 1, max( array_values( $last7_days ) ) );
-		?>
-		<div class="aca-dashboard-widget">
-			<?php if ( ! $configured ) : ?>
-				<p>
-					<span class="dashicons dashicons-warning" style="color:#dba617;"></span>
-					<?php esc_html_e( '还没配置 AI 服务商，功能暂时用不了。', 'ai-content-assistant' ); ?>
-					<a href="<?php echo esc_url( admin_url( 'options-general.php?page=aca-settings' ) ); ?>"><?php esc_html_e( '去配置', 'ai-content-assistant' ); ?></a>
-				</p>
-			<?php else : ?>
-				<ul class="aca-dashboard-stats">
-					<li>
-						<strong><?php echo esc_html( number_format_i18n( $today_calls ) ); ?></strong>
-						<?php esc_html_e( '今日调用次数', 'ai-content-assistant' ); ?>
-					</li>
-					<li>
-						<strong><?php echo esc_html( number_format_i18n( $total_calls ) ); ?></strong>
-						<?php esc_html_e( '累计调用次数', 'ai-content-assistant' ); ?>
-					</li>
-					<li>
-						<strong><?php echo esc_html( number_format_i18n( $total_tokens ) ); ?></strong>
-						<?php esc_html_e( '累计消耗 tokens', 'ai-content-assistant' ); ?>
-					</li>
-					<?php if ( $recent_failed > 0 ) : ?>
-						<li class="aca-dashboard-warn">
-							<strong><?php echo esc_html( number_format_i18n( $recent_failed ) ); ?></strong>
-							<?php esc_html_e( '今日失败次数，点进设置页看看具体报错', 'ai-content-assistant' ); ?>
-						</li>
-					<?php endif; ?>
-				</ul>
-				<div class="aca-dashboard-trend">
-					<p class="aca-dashboard-trend-title"><?php esc_html_e( '近 7 天调用趋势', 'ai-content-assistant' ); ?></p>
-					<div class="aca-trend-bars">
-						<?php
-						$i = 0;
-						foreach ( $last7_days as $day => $count ) :
-							$h = max( 6, (int) round( $count / $max_trend * 100 ) );
-							?>
-							<div class="aca-trend-item" title="<?php echo esc_attr( wp_date( 'n/j', strtotime( $day ) ) . '：' . $count . ' 次' ); ?>">
-								<div class="aca-trend-bar" style="height:<?php echo esc_attr( $h ); ?>px;"></div>
-								<span class="aca-trend-day"><?php echo esc_html( wp_date( 'j', strtotime( $day ) ) ); ?></span>
-							</div>
-							<?php
-							$i++;
-						endforeach;
-						?>
-					</div>
-				</div>
-				<p class="aca-dashboard-links">
-					<a href="<?php echo esc_url( admin_url( 'options-general.php?page=aca-settings' ) ); ?>"><?php esc_html_e( '打开设置 / 使用记录', 'ai-content-assistant' ); ?></a>
-				</p>
-			<?php endif; ?>
-		</div>
-		<style>
-			.aca-dashboard-stats { margin: 0; }
-			.aca-dashboard-stats li { padding: 4px 0; border-bottom: 1px solid #eee; }
-			.aca-dashboard-stats li:last-child { border-bottom: none; }
-			.aca-dashboard-stats li strong { display: inline-block; min-width: 3em; }
-			.aca-dashboard-warn { color: #b32d2e; }
-			.aca-dashboard-links { margin-bottom: 0; }
-			.aca-dashboard-trend { margin-top: 10px; }
-			.aca-dashboard-trend-title { margin: 0 0 4px; font-size: 12px; color: #646970; }
-			.aca-trend-bars { display: flex; align-items: flex-end; gap: 8px; height: 90px; }
-			.aca-trend-item { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; height: 100%; }
-			.aca-trend-bar { width: 70%; min-height: 3px; background: #2271b1; border-radius: 2px 2px 0 0; }
-			.aca-trend-day { font-size: 11px; color: #646970; }
-		</style>
-		<?php
-	}
-
 	public static function table_name() {
 		global $wpdb;
 		return $wpdb->prefix . ACA_LOG_TABLE;
 	}
 
-	// 建库表，激活钩子里调
+	// 建库表，激活钩子和版本升级时都调
 	public static function create_table() {
 		global $wpdb;
 		$table_name      = self::table_name();
@@ -168,23 +45,42 @@ class ACA_Logger {
 			user_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
 			post_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
 			feature VARCHAR(50) NOT NULL DEFAULT '',
+			model VARCHAR(100) NOT NULL DEFAULT '',
 			prompt_tokens INT UNSIGNED NOT NULL DEFAULT 0,
 			completion_tokens INT UNSIGNED NOT NULL DEFAULT 0,
 			total_tokens INT UNSIGNED NOT NULL DEFAULT 0,
+			cost DECIMAL(16,6) NOT NULL DEFAULT 0,
 			status VARCHAR(20) NOT NULL DEFAULT 'success',
 			error_message TEXT NULL,
 			created_at DATETIME NOT NULL,
 			PRIMARY KEY (id),
 			KEY user_id (user_id),
 			KEY post_id (post_id),
-			KEY created_at (created_at)
+			KEY created_at (created_at),
+			KEY feature (feature)
 		) {$charset_collate};";
 
 		dbDelta( $sql );
 	}
 
-	public static function log( $user_id, $post_id, $feature, $usage = array(), $status = 'success', $error_message = '' ) {
+	/**
+	 * 老版本升级上来的表缺 model / cost 两列，dbDelta 会负责 ALTER，
+	 * 这里只在 aca_db_version 跟当前版本不一致时跑一次。
+	 */
+	public static function maybe_upgrade() {
+		$installed = get_option( 'aca_db_version' );
+		if ( $installed === ACA_VERSION ) {
+			return;
+		}
+
+		self::create_table();
+		update_option( 'aca_db_version', ACA_VERSION );
+	}
+
+	public static function log( $user_id, $post_id, $feature, $usage = array(), $status = 'success', $error_message = '', $meta = array() ) {
 		global $wpdb;
+
+		$cost = isset( $meta['cost'] ) ? (float) $meta['cost'] : 0;
 
 		$wpdb->insert(
 			self::table_name(),
@@ -192,14 +88,16 @@ class ACA_Logger {
 				'user_id'            => (int) $user_id,
 				'post_id'            => (int) $post_id,
 				'feature'            => sanitize_key( $feature ),
+				'model'              => isset( $meta['model'] ) ? sanitize_text_field( $meta['model'] ) : '',
 				'prompt_tokens'      => isset( $usage['prompt_tokens'] ) ? (int) $usage['prompt_tokens'] : 0,
 				'completion_tokens'  => isset( $usage['completion_tokens'] ) ? (int) $usage['completion_tokens'] : 0,
 				'total_tokens'       => isset( $usage['total_tokens'] ) ? (int) $usage['total_tokens'] : 0,
+				'cost'               => $cost,
 				'status'             => sanitize_key( $status ),
 				'error_message'      => $error_message ? sanitize_textarea_field( $error_message ) : null,
 				'created_at'         => current_time( 'mysql' ),
 			),
-			array( '%d', '%d', '%s', '%d', '%d', '%d', '%s', '%s', '%s' )
+			array( '%d', '%d', '%s', '%s', '%d', '%d', '%d', '%f', '%s', '%s', '%s' )
 		);
 	}
 
@@ -240,15 +138,160 @@ class ACA_Logger {
 		);
 	}
 
+	// 仪表盘首页加一张概览卡片，一眼看到今天用了多少次、花了多少钱、配没配好
+	public function register_dashboard_widget() {
+		if ( ! current_user_can( 'edit_posts' ) ) {
+			return;
+		}
+
+		wp_add_dashboard_widget(
+			'aca_dashboard_widget',
+			__( 'AI 文章润色助手', 'ai-content-assistant' ),
+			array( $this, 'render_dashboard_widget' )
+		);
+	}
+
+	public function render_dashboard_widget() {
+		global $wpdb;
+		$table = self::table_name();
+
+		$settings   = ACA_Settings::get_settings();
+		$configured = ! empty( $settings['api_base_url'] ) && ! empty( $settings['api_key_encrypted'] );
+		$has_price  = (float) $settings['price_input'] > 0 || (float) $settings['price_output'] > 0;
+
+		$today_start  = current_time( 'Y-m-d' ) . ' 00:00:00';
+		$today_calls  = (int) $wpdb->get_var(
+			$wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE status = 'success' AND created_at >= %s", $today_start )
+		);
+		$total_calls  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE status = 'success'" );
+		$total_tokens = (int) $wpdb->get_var( "SELECT SUM(total_tokens) FROM {$table} WHERE status = 'success'" );
+		$total_cost   = (float) $wpdb->get_var( "SELECT SUM(cost) FROM {$table} WHERE status = 'success'" );
+
+		$recent_failed = (int) $wpdb->get_var(
+			$wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE status = 'failed' AND created_at >= %s", $today_start )
+		);
+
+		// 近7天每日成功调用数，画一个简单的 mini 柱状图
+		$last7_days = array();
+		for ( $i = 6; $i >= 0; $i-- ) {
+			$day = wp_date( 'Y-m-d', strtotime( '-' . $i . ' days', current_time( 'timestamp' ) ) );
+			$last7_days[ $day ] = 0;
+		}
+		$week_start = wp_date( 'Y-m-d', strtotime( '-6 days', current_time( 'timestamp' ) ) );
+		$trend_rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT DATE(created_at) AS d, COUNT(*) AS c FROM {$table} WHERE status = 'success' AND created_at >= %s GROUP BY DATE(created_at)",
+				$week_start . ' 00:00:00'
+			),
+			ARRAY_A
+		);
+		if ( is_array( $trend_rows ) ) {
+			foreach ( $trend_rows as $r ) {
+				if ( isset( $last7_days[ $r['d'] ] ) ) {
+					$last7_days[ $r['d'] ] = (int) $r['c'];
+				}
+			}
+		}
+		$max_trend = max( 1, max( array_values( $last7_days ) ) );
+		$update_available = ACA_Updater::instance()->is_update_available();
+		?>
+		<div class="aca-dashboard-widget">
+			<?php if ( ! $configured ) : ?>
+				<p>
+					<span class="dashicons dashicons-warning" style="color:#dba617;"></span>
+					<?php esc_html_e( '还没配置 AI 服务商，功能暂时用不了。', 'ai-content-assistant' ); ?>
+					<a href="<?php echo esc_url( admin_url( 'options-general.php?page=aca-settings' ) ); ?>"><?php esc_html_e( '去配置', 'ai-content-assistant' ); ?></a>
+				</p>
+			<?php else : ?>
+				<ul class="aca-dashboard-stats">
+					<li>
+						<strong><?php echo esc_html( number_format_i18n( $today_calls ) ); ?></strong>
+						<?php esc_html_e( '今日调用次数', 'ai-content-assistant' ); ?>
+					</li>
+					<li>
+						<strong><?php echo esc_html( number_format_i18n( $total_calls ) ); ?></strong>
+						<?php esc_html_e( '累计调用次数', 'ai-content-assistant' ); ?>
+					</li>
+					<li>
+						<strong><?php echo esc_html( number_format_i18n( $total_tokens ) ); ?></strong>
+						<?php esc_html_e( '累计消耗 tokens', 'ai-content-assistant' ); ?>
+					</li>
+					<?php if ( $has_price ) : ?>
+						<li>
+							<strong><?php echo esc_html( ACA_Settings::format_cost( $total_cost ) ); ?></strong>
+							<?php esc_html_e( '累计估算费用', 'ai-content-assistant' ); ?>
+						</li>
+					<?php endif; ?>
+					<?php if ( $recent_failed > 0 ) : ?>
+						<li class="aca-dashboard-warn">
+							<strong><?php echo esc_html( number_format_i18n( $recent_failed ) ); ?></strong>
+							<?php esc_html_e( '今日失败次数，点进设置页看看具体报错', 'ai-content-assistant' ); ?>
+						</li>
+					<?php endif; ?>
+				</ul>
+				<div class="aca-dashboard-trend">
+					<p class="aca-dashboard-trend-title"><?php esc_html_e( '近 7 天调用趋势', 'ai-content-assistant' ); ?></p>
+					<div class="aca-trend-bars">
+						<?php foreach ( $last7_days as $day => $count ) : ?>
+							<?php $h = max( 6, (int) round( $count / $max_trend * 100 ) ); ?>
+							<div class="aca-trend-item" title="<?php echo esc_attr( wp_date( 'n/j', strtotime( $day ) ) . '：' . $count . ' 次' ); ?>">
+								<div class="aca-trend-bar" style="height:<?php echo esc_attr( $h ); ?>px;"></div>
+								<span class="aca-trend-day"><?php echo esc_html( wp_date( 'j', strtotime( $day ) ) ); ?></span>
+							</div>
+						<?php endforeach; ?>
+					</div>
+				</div>
+				<p class="aca-dashboard-links">
+					<a href="<?php echo esc_url( admin_url( 'options-general.php?page=aca-settings' ) ); ?>"><?php esc_html_e( '打开设置 / 使用记录', 'ai-content-assistant' ); ?></a>
+					<?php if ( $update_available ) : ?>
+						<span class="aca-dashboard-update">· <?php esc_html_e( '有新版本可用', 'ai-content-assistant' ); ?></span>
+					<?php endif; ?>
+				</p>
+			<?php endif; ?>
+		</div>
+		<style>
+			.aca-dashboard-stats { margin: 0; }
+			.aca-dashboard-stats li { padding: 4px 0; border-bottom: 1px solid #eee; }
+			.aca-dashboard-stats li:last-child { border-bottom: none; }
+			.aca-dashboard-stats li strong { display: inline-block; min-width: 3em; }
+			.aca-dashboard-warn { color: #b32d2e; }
+			.aca-dashboard-links { margin-bottom: 0; }
+			.aca-dashboard-update { color: #2271b1; }
+			.aca-dashboard-trend { margin-top: 10px; }
+			.aca-dashboard-trend-title { margin: 0 0 4px; font-size: 12px; color: #646970; }
+			.aca-trend-bars { display: flex; align-items: flex-end; gap: 8px; height: 90px; }
+			.aca-trend-item { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; height: 100%; }
+			.aca-trend-bar { width: 70%; min-height: 3px; background: #2271b1; border-radius: 2px 2px 0 0; }
+			.aca-trend-day { font-size: 11px; color: #646970; }
+		</style>
+		<?php
+	}
+
+	/**
+	 * 功能 key => 展示名，内置功能和自定义模板都覆盖到
+	 *
+	 * @return array
+	 */
+	public static function get_feature_labels() {
+		$labels = array();
+		foreach ( ACA_Prompts::get_builtin_prompts() as $key => $item ) {
+			$labels[ $key ] = $item['label'];
+		}
+		foreach ( ACA_Prompts::get_custom_prompts() as $id => $item ) {
+			$labels[ 'custom_' . $id ] = $item['name'];
+		}
+		return $labels;
+	}
+
 	public function render_admin_ui() {
 		global $wpdb;
 		$table = self::table_name();
 
 		$total_calls  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE status = 'success'" );
 		$total_tokens = (int) $wpdb->get_var( "SELECT SUM(total_tokens) FROM {$table} WHERE status = 'success'" );
+		$total_cost   = (float) $wpdb->get_var( "SELECT SUM(cost) FROM {$table} WHERE status = 'success'" );
 
-		$feature_labels    = wp_list_pluck( ACA_Prompts::get_builtin_prompts(), 'label' );
-		$feature_labels['bullet'] = $feature_labels['bullet'] ?? __( '要点提炼', 'ai-content-assistant' );
+		$feature_labels = self::get_feature_labels();
 
 		// 筛选与分页
 		$filter_feature = isset( $_GET['aca_feature'] ) ? sanitize_key( wp_unslash( $_GET['aca_feature'] ) ) : '';
@@ -312,6 +355,17 @@ class ACA_Logger {
 				'<strong>' . number_format_i18n( $total_calls ) . '</strong>',
 				'<strong>' . number_format_i18n( $total_tokens ) . '</strong>'
 			);
+
+			if ( $total_cost > 0 ) {
+				echo ' ';
+				printf(
+					/* translators: %s: 金额 */
+					esc_html__( '按当前单价估算约 %s。', 'ai-content-assistant' ),
+					'<strong>' . esc_html( ACA_Settings::format_cost( $total_cost ) ) . '</strong>'
+				);
+			} else {
+				echo ' <span class="description">' . esc_html__( '（在"高级选项"里填上模型单价即可显示费用估算）', 'ai-content-assistant' ) . '</span>';
+			}
 			?>
 		</p>
 
@@ -323,9 +377,6 @@ class ACA_Logger {
 				<option value=""><?php esc_html_e( '全部功能', 'ai-content-assistant' ); ?></option>
 				<?php foreach ( $feature_labels as $fk => $fl ) : ?>
 					<option value="<?php echo esc_attr( $fk ); ?>" <?php selected( $filter_feature, $fk ); ?>><?php echo esc_html( $fl ); ?></option>
-				<?php endforeach; ?>
-				<?php foreach ( ACA_Prompts::get_custom_prompts() as $cid => $item ) : ?>
-					<option value="<?php echo esc_attr( 'custom_' . $cid ); ?>" <?php selected( $filter_feature, 'custom_' . $cid ); ?>><?php echo esc_html( $item['name'] ); ?></option>
 				<?php endforeach; ?>
 			</select>
 			<select name="aca_status">
@@ -348,26 +399,21 @@ class ACA_Logger {
 					<th><?php esc_html_e( '用户', 'ai-content-assistant' ); ?></th>
 					<th><?php esc_html_e( '文章', 'ai-content-assistant' ); ?></th>
 					<th><?php esc_html_e( '功能', 'ai-content-assistant' ); ?></th>
+					<th><?php esc_html_e( '模型', 'ai-content-assistant' ); ?></th>
 					<th><?php esc_html_e( 'Tokens', 'ai-content-assistant' ); ?></th>
+					<th><?php esc_html_e( '费用', 'ai-content-assistant' ); ?></th>
 					<th><?php esc_html_e( '状态', 'ai-content-assistant' ); ?></th>
 				</tr>
 			</thead>
 			<tbody>
 				<?php if ( empty( $rows ) ) : ?>
-					<tr><td colspan="6"><?php esc_html_e( '暂无记录', 'ai-content-assistant' ); ?></td></tr>
+					<tr><td colspan="8"><?php esc_html_e( '暂无记录', 'ai-content-assistant' ); ?></td></tr>
 				<?php else : ?>
 					<?php foreach ( $rows as $row ) :
 						$user      = get_userdata( $row['user_id'] );
 						$post_link = $row['post_id'] ? get_edit_post_link( $row['post_id'] ) : '';
 						$fk        = $row['feature'];
 						$feature   = isset( $feature_labels[ $fk ] ) ? $feature_labels[ $fk ] : $fk;
-						if ( 0 === strpos( $fk, 'custom_' ) ) {
-							$customs = ACA_Prompts::get_custom_prompts();
-							$cid     = substr( $fk, 7 );
-							if ( isset( $customs[ $cid ] ) ) {
-								$feature = $customs[ $cid ]['name'];
-							}
-						}
 						?>
 						<tr>
 							<td><?php echo esc_html( $row['created_at'] ); ?></td>
@@ -380,7 +426,9 @@ class ACA_Logger {
 								<?php endif; ?>
 							</td>
 							<td><?php echo esc_html( $feature ); ?></td>
+							<td><?php echo esc_html( isset( $row['model'] ) && '' !== $row['model'] ? $row['model'] : '—' ); ?></td>
 							<td><?php echo esc_html( $row['total_tokens'] ); ?></td>
+							<td><?php echo esc_html( (float) $row['cost'] > 0 ? ACA_Settings::format_cost( (float) $row['cost'] ) : '—' ); ?></td>
 							<td>
 								<?php if ( 'success' === $row['status'] ) : ?>
 									<span style="color:#46b450;">✔ <?php esc_html_e( '成功', 'ai-content-assistant' ); ?></span>
@@ -471,8 +519,7 @@ class ACA_Logger {
 			ARRAY_A
 		);
 
-		$feature_labels = wp_list_pluck( ACA_Prompts::get_builtin_prompts(), 'label' );
-		$feature_labels['bullet'] = $feature_labels['bullet'] ?? __( '要点提炼', 'ai-content-assistant' );
+		$feature_labels = self::get_feature_labels();
 
 		nocache_headers();
 		header( 'Content-Type: text/csv; charset=utf-8' );
@@ -487,24 +534,19 @@ class ACA_Logger {
 			__( '文章 ID', 'ai-content-assistant' ),
 			__( '文章标题', 'ai-content-assistant' ),
 			__( '功能', 'ai-content-assistant' ),
+			__( '模型', 'ai-content-assistant' ),
 			__( '输入 Tokens', 'ai-content-assistant' ),
 			__( '输出 Tokens', 'ai-content-assistant' ),
 			__( '总 Tokens', 'ai-content-assistant' ),
+			__( '估算费用', 'ai-content-assistant' ),
 			__( '状态', 'ai-content-assistant' ),
 			__( '错误信息', 'ai-content-assistant' ),
 		) );
 
 		foreach ( $rows as $row ) {
-			$user  = get_userdata( $row['user_id'] );
-			$fk    = $row['feature'];
+			$user    = get_userdata( $row['user_id'] );
+			$fk      = $row['feature'];
 			$feature = isset( $feature_labels[ $fk ] ) ? $feature_labels[ $fk ] : $fk;
-			if ( 0 === strpos( $fk, 'custom_' ) ) {
-				$customs = ACA_Prompts::get_custom_prompts();
-				$cid     = substr( $fk, 7 );
-				if ( isset( $customs[ $cid ] ) ) {
-					$feature = $customs[ $cid ]['name'];
-				}
-			}
 			fputcsv( $out, array(
 				$row['created_at'],
 				(int) $row['user_id'],
@@ -512,9 +554,11 @@ class ACA_Logger {
 				(int) $row['post_id'],
 				$row['post_id'] ? get_the_title( $row['post_id'] ) : '',
 				$feature,
+				isset( $row['model'] ) ? $row['model'] : '',
 				(int) $row['prompt_tokens'],
 				(int) $row['completion_tokens'],
 				(int) $row['total_tokens'],
+				number_format( (float) $row['cost'], 6, '.', '' ),
 				'success' === $row['status'] ? __( '成功', 'ai-content-assistant' ) : __( '失败', 'ai-content-assistant' ),
 				$row['error_message'],
 			) );

@@ -1,13 +1,14 @@
 /**
  * 经典编辑器（TinyMCE）那边的面板，塞进 meta box 里。
  *
- * 主要改动（相对 1.0.2）：
- * - 修复 XSS：自定义 Prompt 名称、后端错误信息改用 text 写入，不再直接拼 HTML
- * - 修正正文类功能的"应用"行为：
- *     · 有选中文本 → 结果替换选中部分，不碰其余内容
- *     · 无选中 → 续写/要点等"增量类"功能把结果追加到正文末尾；
- *       润色/扩写/缩写等"整篇处理"功能才替换全文（用户选了"处理全文"时）
- * - 展示每次调用的 token 消耗
+ * 1.1.0 的改动：
+ * - 新增"写作风格"下拉，随请求发给后端
+ * - 结果按 apply 模式落地：正文 / 摘要 / 标题 / SEO 描述 / 标签 / 只复制
+ *   · 有选中文本 → 结果替换选中部分，不碰其余内容
+ *   · 无选中 → 增量类功能（续写/要点/大纲）追加到正文末尾，其余整篇处理类替换全文
+ * - Meta 描述与标签走 aca_apply_meta 接口落库
+ * - 展示 token 消耗与估算费用
+ * - 仍然坚持用 text() 写用户可控内容，不拼 HTML
  */
 ( function ( $ ) {
 	'use strict';
@@ -31,14 +32,17 @@
 
 		var allFeatures = ( ACA_DATA.features || [] ).concat( ACA_DATA.customPrompts || [] );
 
-		var frag = document.createDocumentFragment();
 		var panel = document.createElement( 'div' );
 		panel.className = 'aca-classic-panel';
 
 		panel.innerHTML =
 			'<p><select id="aca-feature-select" class="widefat"></select></p>' +
+			'<p id="aca-style-wrap">' +
+				'<label for="aca-style-select" data-key="styleLabel"></label>' +
+				'<select id="aca-style-select" class="widefat"></select>' +
+			'</p>' +
 			'<p id="aca-lang-wrap" style="display:none;">' +
-				'<label>' + ACA_DATA.i18n.translateTo + '</label>' +
+				'<label data-key="translateTo"></label>' +
 				'<input type="text" id="aca-lang-input" class="widefat" value="English" />' +
 			'</p>' +
 			'<p class="aca-scope-row">' +
@@ -47,10 +51,9 @@
 			'</p>' +
 			'<p><button type="button" class="button button-primary widefat" id="aca-run-btn"></button></p>' +
 			'<div id="aca-status-area"></div>' +
+			'<div id="aca-notice-area"></div>' +
 			'<div id="aca-result-area" style="display:none;">' +
-				'<div id="aca-summary-hint" style="display:none;" class="notice notice-info inline"><p></p></div>' +
-				'<div id="aca-seo-hint" style="display:none;" class="notice notice-info inline"><p></p></div>' +
-				'<div id="aca-body-hint" style="display:none;" class="notice notice-info inline"><p></p></div>' +
+				'<div id="aca-mode-hint" class="notice notice-info inline"><p></p></div>' +
 				'<textarea id="aca-result-textarea" class="widefat" rows="10"></textarea>' +
 				'<p class="aca-result-meta-wrap"><span id="aca-result-meta" style="display:none;"></span></p>' +
 				'<p>' +
@@ -61,17 +64,21 @@
 				'</p>' +
 			'</div>';
 
-		// 用 text 填充用户可控文案，杜绝把自定义 Prompt 名/后端信息拼进 HTML 的 XSS 隐患
 		var $panel = $( panel );
 		$root.append( panel );
 
 		var $featureSelect = $panel.find( '#aca-feature-select' );
+		var $styleSelect = $panel.find( '#aca-style-select' );
+
+		// 静态文案统统一把梭
+		$panel.find( '[data-key=styleLabel]' ).text( ACA_DATA.i18n.styleLabel );
 		$panel.find( '[data-key=runOnSelection]' ).text( ACA_DATA.i18n.runOnSelection );
 		$panel.find( '[data-key=runOnFull]' ).text( ACA_DATA.i18n.runOnFull );
+		$panel.find( '[data-key=translateTo]' ).text( ACA_DATA.i18n.translateTo );
 		$panel.find( '#aca-run-btn' ).text( ACA_DATA.i18n.panelTitle );
-		$panel.find( '#aca-summary-hint p' ).text( ACA_DATA.i18n.summaryHint );
-		$panel.find( '#aca-seo-hint p' ).text( ACA_DATA.i18n.seoTitleHint );
-		$panel.find( '#aca-body-hint p' ).text( ACA_DATA.i18n.bodyApplyNotice );
+		$panel.find( '#aca-discard-btn' ).text( ACA_DATA.i18n.discard );
+		$panel.find( '#aca-copy-btn' ).text( ACA_DATA.i18n.copyResult );
+		$panel.find( '#aca-regenerate-btn' ).text( ACA_DATA.i18n.regenerate );
 
 		// 下拉选项用 DOM 方式构造并 text() 赋值，避免名称里带 HTML 时被解析执行
 		$featureSelect.append( $( '<option value=""></option>' ).text( ACA_DATA.i18n.selectFeature ) );
@@ -80,9 +87,15 @@
 			if ( f.needsLang ) {
 				$opt.attr( 'data-needslang', '1' );
 			}
+			$opt.attr( 'data-apply', f.apply || 'body' );
 			$opt.text( f.label );
 			$featureSelect.append( $opt );
 		} );
+
+		( ACA_DATA.styles || [] ).forEach( function ( s ) {
+			$styleSelect.append( $( '<option></option>' ).attr( 'value', s.value ).text( s.label ) );
+		} );
+		$styleSelect.val( ACA_DATA.defaultStyle || 'default' );
 
 		var ERROR_HINTS = {
 			aca_network_error: '接口地址是不是填错了，或者服务器出不了网。',
@@ -95,12 +108,56 @@
 
 		$featureSelect.on( 'change', function () {
 			var $sel = $( this ).find( ':selected' );
-			var needsLang = '1' === String( $sel.data( 'needslang' ) );
-			$panel.find( '#aca-lang-wrap' ).toggle( needsLang );
+			$panel.find( '#aca-lang-wrap' ).toggle( '1' === String( $sel.data( 'needslang' ) ) );
 		} );
 
 		function currentFeature() {
 			return $featureSelect.val();
+		}
+
+		function currentMode( feature ) {
+			var key = feature || currentFeature();
+			for ( var i = 0; i < allFeatures.length; i++ ) {
+				if ( allFeatures[ i ].key === key ) {
+					return allFeatures[ i ].apply || 'body';
+				}
+			}
+			return 'body';
+		}
+
+		function applyLabel( mode ) {
+			if ( 'excerpt' === mode ) {
+				return ACA_DATA.i18n.applyToExcerpt;
+			}
+			if ( 'title' === mode ) {
+				return ACA_DATA.i18n.applyToTitle;
+			}
+			if ( 'meta' === mode ) {
+				return ACA_DATA.i18n.applyToMeta;
+			}
+			if ( 'tags' === mode ) {
+				return ACA_DATA.i18n.applyToTags;
+			}
+			return ACA_DATA.i18n.applyResult;
+		}
+
+		function hintText( mode ) {
+			if ( 'excerpt' === mode ) {
+				return ACA_DATA.i18n.summaryHint;
+			}
+			if ( 'meta' === mode ) {
+				return ACA_DATA.i18n.metaHint;
+			}
+			if ( 'tags' === mode ) {
+				return ACA_DATA.i18n.tagsHint;
+			}
+			if ( 'title' === mode ) {
+				return ACA_DATA.i18n.seoTitleHint;
+			}
+			if ( 'copy' === mode ) {
+				return ACA_DATA.i18n.copyOnlyHint;
+			}
+			return ACA_DATA.i18n.bodyApplyNotice;
 		}
 
 		function getSelectedOrFull() {
@@ -141,18 +198,40 @@
 			}
 		}
 
-		function toggleFeatureHints( feature ) {
-			$panel.find( '#aca-summary-hint' ).toggle( 'summary' === feature );
-			$panel.find( '#aca-seo-hint' ).toggle( 'seo_title' === feature );
-			$panel.find( '#aca-body-hint' ).toggle( 'summary' !== feature && 'seo_title' !== feature );
-
-			var applyLabel = ACA_DATA.i18n.applyResult;
-			if ( 'summary' === feature ) {
-				applyLabel = ACA_DATA.i18n.applyToExcerpt;
-			} else if ( 'seo_title' === feature ) {
-				applyLabel = ACA_DATA.i18n.applyToTitle;
+		// 成功类提示（已保存/已复制）单独一块，别跟错误混在一起
+		function setNotice( message, type ) {
+			var $area = $panel.find( '#aca-notice-area' );
+			$area.empty();
+			if ( message ) {
+				var cls = 'error' === type ? 'notice-error' : 'notice-success';
+				var $n = $( '<div class="notice ' + cls + ' inline"><p></p></div>' );
+				$n.find( 'p' ).text( message );
+				$area.append( $n );
 			}
-			$panel.find( '#aca-apply-btn' ).text( applyLabel );
+		}
+
+		function renderResultMeta( meta ) {
+			var $meta = $panel.find( '#aca-result-meta' );
+			var parts = [];
+			if ( meta && meta.total_tokens ) {
+				parts.push( ACA_DATA.i18n.usedTokens.replace( '{tokens}', String( meta.total_tokens ) ) );
+			}
+			if ( meta && meta.cost_text ) {
+				parts.push( ACA_DATA.i18n.usedCost.replace( '{cost}', meta.cost_text ) );
+			}
+			if ( parts.length ) {
+				$meta.text( parts.join( ' · ' ) ).show();
+			} else {
+				$meta.hide();
+			}
+		}
+
+		function toggleFeatureHints( feature ) {
+			var mode = currentMode( feature );
+			$panel.find( '#aca-mode-hint p' ).text( hintText( mode ) );
+			$panel.find( '#aca-mode-hint' ).show();
+			$panel.find( '#aca-apply-btn' ).toggle( 'copy' !== mode ).text( applyLabel( mode ) );
+			$panel.find( '#aca-result-textarea' ).attr( 'rows', ( 'title' === mode || 'meta' === mode ) ? 3 : 10 );
 		}
 
 		function dispatchRequest( params ) {
@@ -164,6 +243,7 @@
 
 			var content = params ? params.content : null;
 			var lang = params ? params.lang : ( $panel.find( '#aca-lang-input' ).val() || 'English' );
+			var style = params ? params.style : ( $styleSelect.val() || 'default' );
 
 			if ( null === content ) {
 				var scope = $( 'input[name="aca_scope"]:checked' ).val();
@@ -181,11 +261,12 @@
 				return;
 			}
 
-			lastRequest = { feature: feature, content: content, lang: lang };
+			lastRequest = { feature: feature, content: content, lang: lang, style: style };
 
 			var $runBtn = $panel.find( '#aca-run-btn' ).prop( 'disabled', true );
 			var $regenBtn = $panel.find( '#aca-regenerate-btn' ).prop( 'disabled', true );
 			$panel.find( '#aca-result-meta' ).hide();
+			setNotice( '' );
 			setStatus( ACA_DATA.i18n.processing, 'info' );
 
 			$.post( ACA_DATA.ajaxUrl, {
@@ -194,7 +275,8 @@
 				feature: feature,
 				content: content,
 				post_id: $( '#post_ID' ).val() || 0,
-				lang: lang
+				lang: lang,
+				style: style
 			} ).done( function ( resp ) {
 				$runBtn.prop( 'disabled', false );
 				$regenBtn.prop( 'disabled', false );
@@ -202,13 +284,7 @@
 				if ( resp && resp.success ) {
 					setStatus( '', '' );
 					$panel.find( '#aca-result-textarea' ).val( resp.data.result );
-					var meta = resp.data.meta;
-					var $meta = $panel.find( '#aca-result-meta' );
-					if ( meta && meta.total_tokens ) {
-						$meta.text( ACA_DATA.i18n.usedTokens.replace( '{tokens}', String( meta.total_tokens ) ) ).show();
-					} else {
-						$meta.hide();
-					}
+					renderResultMeta( resp.data.meta );
 					$panel.find( '#aca-result-area' ).show();
 					toggleFeatureHints( feature );
 				} else {
@@ -224,12 +300,12 @@
 			} );
 		}
 
-		// 经典编辑器正文类功能的应用：
+		// 正文类功能的应用：
 		// - 有选中文本 → 结果替换选中部分
-		// - 无选中 → 续写/要点等"增量类"功能把结果追加到正文末尾（避免覆盖丢失原文），
+		// - 无选中 → 续写/要点/大纲等"增量类"功能把结果追加到正文末尾（避免覆盖丢失原文），
 		//   其余整篇处理类功能才用结果替换全文
 		function applyBodyResult( result, feature ) {
-			var isIncremental = ( 'continue' === feature || 'bullet' === feature );
+			var isIncremental = ( 'continue' === feature || 'bullet' === feature || 'outline' === feature );
 			if ( window.tinymce && tinymce.get( 'content' ) && ! tinymce.get( 'content' ).isHidden() ) {
 				var editor = tinymce.get( 'content' );
 				var html = result.replace( /\n/g, '<br>' );
@@ -260,6 +336,41 @@
 			}
 		}
 
+		// SEO 描述 / 标签这类前端写不了的，交给后端存
+		function saveViaAjax( field, value, onDone ) {
+			setNotice( ACA_DATA.i18n.saving );
+			$.post( ACA_DATA.ajaxUrl, {
+				action: 'aca_apply_meta',
+				nonce: ACA_DATA.nonce,
+				post_id: $( '#post_ID' ).val() || 0,
+				field: field,
+				value: value
+			} ).done( function ( resp ) {
+				if ( resp && resp.success ) {
+					setNotice( resp.data.message );
+					if ( onDone ) {
+						onDone( true );
+					}
+				} else {
+					setNotice( ( resp && resp.data && resp.data.message ) || ACA_DATA.i18n.error, 'error' );
+					if ( onDone ) {
+						onDone( false );
+					}
+				}
+			} ).fail( function ( xhr ) {
+				setNotice( ACA_DATA.i18n.error + ' HTTP ' + xhr.status, 'error' );
+				if ( onDone ) {
+					onDone( false );
+				}
+			} );
+		}
+
+		function closeResult() {
+			$panel.find( '#aca-result-area' ).hide();
+			$panel.find( '#aca-result-textarea' ).val( '' );
+			$panel.find( '#aca-result-meta' ).hide();
+		}
+
 		$panel.find( '#aca-run-btn' ).on( 'click', function () {
 			dispatchRequest( null );
 		} );
@@ -278,37 +389,65 @@
 			}
 
 			var feature = lastRequest ? lastRequest.feature : currentFeature();
+			var mode = currentMode( feature );
 
-			if ( 'summary' === feature ) {
+			if ( 'excerpt' === mode ) {
 				var $excerpt = $( '#excerpt' );
 				if ( $excerpt.length ) {
 					$excerpt.val( result );
+					closeResult();
 				} else {
 					window.alert( ACA_DATA.i18n.noExcerptBox );
-					return;
 				}
-			} else if ( 'seo_title' === feature ) {
-				$( '#title' ).val( result ).trigger( 'input' ).trigger( 'change' );
-			} else {
-				applyBodyResult( result, feature );
+				return;
 			}
 
-			$panel.find( '#aca-result-area' ).hide();
-			$panel.find( '#aca-result-textarea' ).val( '' );
-			$panel.find( '#aca-result-meta' ).hide();
+			if ( 'title' === mode ) {
+				$( '#title' ).val( result ).trigger( 'input' ).trigger( 'change' );
+				closeResult();
+				return;
+			}
+
+			if ( 'meta' === mode ) {
+				saveViaAjax( 'meta', result, function ( ok ) {
+					if ( ok ) {
+						// 摘要框空着就顺手填一份，没装 SEO 插件时也不算白跑
+						var $excerpt = $( '#excerpt' );
+						if ( $excerpt.length && ! $.trim( $excerpt.val() ) ) {
+							$excerpt.val( result );
+						}
+						closeResult();
+					}
+				} );
+				return;
+			}
+
+			if ( 'tags' === mode ) {
+				saveViaAjax( 'tags', result, function ( ok ) {
+					if ( ok ) {
+						closeResult();
+					}
+				} );
+				return;
+			}
+
+			applyBodyResult( result, feature );
+			closeResult();
 		} );
 
 		$panel.find( '#aca-copy-btn' ).on( 'click', function () {
 			var result = $panel.find( '#aca-result-textarea' ).val();
 			if ( result && navigator.clipboard ) {
-				navigator.clipboard.writeText( result );
+				navigator.clipboard.writeText( result ).then( function () {
+					setNotice( ACA_DATA.i18n.copied );
+				} ).catch( function () {
+					setNotice( '' );
+				} );
 			}
 		} );
 
 		$panel.find( '#aca-discard-btn' ).on( 'click', function () {
-			$panel.find( '#aca-result-area' ).hide();
-			$panel.find( '#aca-result-textarea' ).val( '' );
-			$panel.find( '#aca-result-meta' ).hide();
+			closeResult();
 		} );
 	} );
 } )( jQuery );

@@ -1,19 +1,22 @@
 <?php
-// 变量都是从 ACA_Settings::render_settings_page() 传进来的：$settings, $has_key, $masked
+// 变量都是从 ACA_Settings::render_settings_page() 传进来的：
+// $settings, $has_key, $masked, $has_github_token, $github_masked
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-$feature_labels = array(
-	'polish'     => __( '智能润色', 'ai-content-assistant' ),
-	'expand'     => __( '扩写内容', 'ai-content-assistant' ),
-	'shrink'     => __( '精简/缩写', 'ai-content-assistant' ),
-	'continue'   => __( 'AI 续写', 'ai-content-assistant' ),
-	'summary'    => __( '生成摘要', 'ai-content-assistant' ),
-	'seo_title'  => __( 'SEO 标题建议', 'ai-content-assistant' ),
-	'translate'  => __( '多语言翻译', 'ai-content-assistant' ),
-	'bullet'     => __( '要点提炼', 'ai-content-assistant' ),
-);
+$feature_defs = ACA_Prompts::get_builtin_prompts();
+
+$updater          = ACA_Updater::instance();
+$latest_release   = $updater->get_latest_release();
+$release_error    = is_wp_error( $latest_release ) ? $latest_release->get_error_message() : '';
+$latest_version   = is_wp_error( $latest_release ) ? '' : $latest_release['version'];
+$update_available = ! $release_error && $latest_version && version_compare( $latest_version, ACA_VERSION, '>' );
+$check_result     = ACA_Updater::get_check_result();
+$cache_ts         = 0;
+if ( ! is_wp_error( $latest_release ) && ! empty( $latest_release['fetched_at'] ) ) {
+	$cache_ts = (int) $latest_release['fetched_at'];
+}
 ?>
 <div class="wrap aca-settings-wrap">
 	<h1><?php esc_html_e( 'AI 文章润色助手 - 设置', 'ai-content-assistant' ); ?></h1>
@@ -48,12 +51,34 @@ $feature_labels = array(
 		</div>
 	<?php endif; ?>
 
+	<?php if ( $update_available ) : ?>
+		<div class="notice notice-info">
+			<p>
+				<?php
+				printf(
+					/* translators: 1: 最新版本 2: 当前版本 */
+					esc_html__( '发现新版本 %1$s（当前 %2$s）。', 'ai-content-assistant' ),
+					'<strong>' . esc_html( $latest_version ) . '</strong>',
+					esc_html( ACA_VERSION )
+				);
+				?>
+				<a href="<?php echo esc_url( admin_url( 'plugins.php' ) ); ?>"><?php esc_html_e( '去"插件"页面更新', 'ai-content-assistant' ); ?></a>
+			</p>
+		</div>
+	<?php endif; ?>
+
 	<h2 class="nav-tab-wrapper">
 		<a href="#aca-tab-provider" class="nav-tab nav-tab-active" data-tab="provider"><?php esc_html_e( 'AI 服务商', 'ai-content-assistant' ); ?></a>
 		<a href="#aca-tab-features" class="nav-tab" data-tab="features"><?php esc_html_e( '功能开关', 'ai-content-assistant' ); ?></a>
 		<a href="#aca-tab-advanced" class="nav-tab" data-tab="advanced"><?php esc_html_e( '高级选项', 'ai-content-assistant' ); ?></a>
 		<a href="#aca-tab-prompts" class="nav-tab" data-tab="prompts"><?php esc_html_e( 'Prompt 模板', 'ai-content-assistant' ); ?></a>
 		<a href="#aca-tab-logs" class="nav-tab" data-tab="logs"><?php esc_html_e( '使用记录', 'ai-content-assistant' ); ?></a>
+		<a href="#aca-tab-update" class="nav-tab" data-tab="update">
+			<?php esc_html_e( '版本更新', 'ai-content-assistant' ); ?>
+			<?php if ( $update_available ) : ?>
+				<span class="aca-tab-dot" title="<?php esc_attr_e( '有新版本', 'ai-content-assistant' ); ?>"></span>
+			<?php endif; ?>
+		</a>
 	</h2>
 
 	<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" id="aca-settings-form">
@@ -118,13 +143,29 @@ $feature_labels = array(
 				<tr>
 					<th scope="row"><?php esc_html_e( '启用功能', 'ai-content-assistant' ); ?></th>
 					<td>
-						<?php foreach ( $feature_labels as $key => $label ) : ?>
-							<label style="display:block;margin-bottom:6px;">
-								<input type="checkbox" name="enabled_features[]" value="<?php echo esc_attr( $key ); ?>"
-									<?php checked( in_array( $key, (array) $settings['enabled_features'], true ) ); ?> />
-								<?php echo esc_html( $label ); ?>
-							</label>
-						<?php endforeach; ?>
+						<div class="aca-feature-grid">
+							<?php foreach ( $feature_defs as $key => $item ) : ?>
+								<label class="aca-feature-item">
+									<input type="checkbox" name="enabled_features[]" value="<?php echo esc_attr( $key ); ?>"
+										<?php checked( in_array( $key, (array) $settings['enabled_features'], true ) ); ?> />
+									<?php echo esc_html( $item['label'] ); ?>
+								</label>
+							<?php endforeach; ?>
+						</div>
+						<p class="description"><?php esc_html_e( '关掉的功能不会出现在编辑页的下拉里，接口层面也会拒绝调用。', 'ai-content-assistant' ); ?></p>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="default_style"><?php esc_html_e( '默认写作风格', 'ai-content-assistant' ); ?></label></th>
+					<td>
+						<select id="default_style" name="default_style">
+							<?php foreach ( ACA_Prompts::get_styles() as $skey => $slabel ) : ?>
+								<option value="<?php echo esc_attr( $skey ); ?>" <?php selected( $settings['default_style'], $skey ); ?>>
+									<?php echo esc_html( $slabel ); ?>
+								</option>
+							<?php endforeach; ?>
+						</select>
+						<p class="description"><?php esc_html_e( '编辑页面板里仍可临时切换，这里只是默认值。风格指令会追加到该功能的 system prompt 后面。', 'ai-content-assistant' ); ?></p>
 					</td>
 				</tr>
 			</table>
@@ -159,6 +200,28 @@ $feature_labels = array(
 					</td>
 				</tr>
 				<tr>
+					<th scope="row"><?php esc_html_e( '费用估算单价', 'ai-content-assistant' ); ?></th>
+					<td>
+						<label style="margin-right:14px;">
+							<?php esc_html_e( '输入', 'ai-content-assistant' ); ?>
+							<input type="number" name="price_input" step="0.001" min="0" class="small-text"
+								value="<?php echo esc_attr( $settings['price_input'] ); ?>" />
+						</label>
+						<label style="margin-right:14px;">
+							<?php esc_html_e( '输出', 'ai-content-assistant' ); ?>
+							<input type="number" name="price_output" step="0.001" min="0" class="small-text"
+								value="<?php echo esc_attr( $settings['price_output'] ); ?>" />
+						</label>
+						<select name="currency">
+							<option value="CNY" <?php selected( $settings['currency'], 'CNY' ); ?>>¥ CNY</option>
+							<option value="USD" <?php selected( $settings['currency'], 'USD' ); ?>>$ USD</option>
+						</select>
+						<p class="description">
+							<?php esc_html_e( '填"每 100 万 token"的价格（服务商定价页上的 Input / Output 单价）。填 0 表示不估算，使用记录里只显示 token 数。', 'ai-content-assistant' ); ?>
+						</p>
+					</td>
+				</tr>
+				<tr>
 					<th scope="row"><label for="log_retention_days"><?php esc_html_e( '日志保留天数', 'ai-content-assistant' ); ?></label></th>
 					<td>
 						<input type="number" id="log_retention_days" name="log_retention_days" min="0" max="365"
@@ -179,6 +242,132 @@ $feature_labels = array(
 					</td>
 				</tr>
 			</table>
+		</div>
+
+		<div class="aca-tab-panel" id="aca-tab-update" style="display:none;">
+			<?php if ( $check_result ) : ?>
+				<div class="notice <?php echo 'error' === $check_result['level'] ? 'notice-error' : 'notice-success'; ?> inline">
+					<p>
+						<?php echo esc_html( $check_result['message'] ); ?>
+						<?php if ( ! empty( $check_result['time'] ) ) : ?>
+							<span class="description">
+								（<?php echo esc_html( sprintf( /* translators: %s: 时间 */ __( '检查于 %s', 'ai-content-assistant' ), wp_date( 'Y-m-d H:i', (int) $check_result['time'] ) ) ); ?>）
+							</span>
+						<?php endif; ?>
+					</p>
+				</div>
+			<?php endif; ?>
+
+			<table class="form-table" role="presentation">
+				<tr>
+					<th scope="row"><?php esc_html_e( '当前版本', 'ai-content-assistant' ); ?></th>
+					<td>
+						<code><?php echo esc_html( ACA_VERSION ); ?></code>
+						<?php if ( $update_available ) : ?>
+							<span class="aca-badge aca-badge-warn"><?php esc_html_e( '有新版本', 'ai-content-assistant' ); ?></span>
+						<?php elseif ( '' !== $latest_version ) : ?>
+							<span class="aca-badge aca-badge-ok"><?php esc_html_e( '已是最新', 'ai-content-assistant' ); ?></span>
+						<?php endif; ?>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><?php esc_html_e( '仓库最新发行版', 'ai-content-assistant' ); ?></th>
+					<td>
+						<?php if ( '' !== $release_error ) : ?>
+							<span class="aca-badge aca-badge-error"><?php esc_html_e( '读取失败', 'ai-content-assistant' ); ?></span>
+							<p class="description"><?php echo esc_html( $release_error ); ?></p>
+						<?php else : ?>
+							<code><?php echo esc_html( $latest_version ); ?></code>
+							<?php if ( ! empty( $latest_release['published_at'] ) ) : ?>
+								<span class="description">
+									<?php
+									printf(
+										/* translators: %s: 发布时间 */
+										esc_html__( '发布于 %s', 'ai-content-assistant' ),
+										esc_html( wp_date( 'Y-m-d H:i', strtotime( $latest_release['published_at'] ) ) )
+									);
+									?>
+								</span>
+							<?php endif; ?>
+							<?php if ( ! empty( $latest_release['html_url'] ) ) : ?>
+								<a href="<?php echo esc_url( $latest_release['html_url'] ); ?>" target="_blank" rel="noopener noreferrer">
+									<?php esc_html_e( '在 GitHub 查看', 'ai-content-assistant' ); ?>
+								</a>
+							<?php endif; ?>
+							<?php if ( $cache_ts ) : ?>
+								<p class="description">
+									<?php
+									printf(
+										/* translators: %s: 缓存时间 */
+										esc_html__( '这份结果缓存于 %s，点下面的按钮可强制刷新。', 'ai-content-assistant' ),
+										esc_html( wp_date( 'Y-m-d H:i', $cache_ts ) )
+									);
+									?>
+								</p>
+							<?php endif; ?>
+						<?php endif; ?>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><?php esc_html_e( '操作', 'ai-content-assistant' ); ?></th>
+					<td>
+						<a class="button button-primary"
+							href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=aca_check_update' ), 'aca_check_update_action', 'aca_nonce' ) ); ?>">
+							<?php esc_html_e( '立即检查更新', 'ai-content-assistant' ); ?>
+						</a>
+						<?php if ( $update_available ) : ?>
+							<a class="button" href="<?php echo esc_url( admin_url( 'plugins.php' ) ); ?>"><?php esc_html_e( '前往插件页更新', 'ai-content-assistant' ); ?></a>
+						<?php endif; ?>
+						<p class="description">
+							<?php esc_html_e( '更新走 WordPress 自带的更新流程：这里检查到新版本后，"插件"页面和仪表盘都会出现更新提示，也可以开启下面的自动更新。', 'ai-content-assistant' ); ?>
+						</p>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><?php esc_html_e( '自动更新', 'ai-content-assistant' ); ?></th>
+					<td>
+						<label>
+							<input type="hidden" name="auto_update" value="0" />
+							<input type="checkbox" name="auto_update" value="1" <?php checked( ! empty( $settings['auto_update'] ) ); ?> />
+							<?php esc_html_e( '有新版本时让 WordPress 自动安装（跟随站点的自动更新策略）', 'ai-content-assistant' ); ?>
+						</label>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="github_repo"><?php esc_html_e( '更新源仓库', 'ai-content-assistant' ); ?></label></th>
+					<td>
+						<input type="text" id="github_repo" name="github_repo" class="regular-text"
+							value="<?php echo esc_attr( $settings['github_repo'] ); ?>" placeholder="owner/repo" />
+						<p class="description">
+							<?php esc_html_e( '默认指向插件官方仓库。如果你 fork 了自己维护，填 用户名/仓库名 即可（填整条 github.com 链接也行，会自动截取）。', 'ai-content-assistant' ); ?>
+						</p>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="github_token"><?php esc_html_e( 'GitHub Token（可选）', 'ai-content-assistant' ); ?></label></th>
+					<td>
+						<input type="password" id="github_token" name="github_token" class="regular-text" autocomplete="off"
+							placeholder="<?php echo $has_github_token ? esc_attr( $github_masked ) : 'ghp_xxxxxxxxxxxx'; ?>" value="" />
+						<?php if ( $has_github_token ) : ?>
+							<label style="margin-left:10px;">
+								<input type="checkbox" name="clear_github_token" value="1" /> <?php esc_html_e( '清除已保存的 Token', 'ai-content-assistant' ); ?>
+							</label>
+						<?php endif; ?>
+						<p class="description">
+							<?php esc_html_e( '公开仓库可以不填。填了能突破 GitHub 每小时 60 次的匿名限额，私有仓库则必须填一个有 repo 读取权限的 Token（同样加密存储）。', 'ai-content-assistant' ); ?>
+						</p>
+					</td>
+				</tr>
+			</table>
+
+			<h3><?php esc_html_e( '这个版本的更新说明', 'ai-content-assistant' ); ?></h3>
+			<?php if ( ! is_wp_error( $latest_release ) && ! empty( $latest_release['body'] ) ) : ?>
+				<div class="aca-release-body">
+					<?php echo wp_kses_post( $updater->markdown_to_html( $latest_release['body'] ) ); ?>
+				</div>
+			<?php else : ?>
+				<p class="description"><?php esc_html_e( '没有可显示的更新说明。', 'ai-content-assistant' ); ?></p>
+			<?php endif; ?>
 		</div>
 
 		<?php submit_button( __( '保存设置', 'ai-content-assistant' ) ); ?>

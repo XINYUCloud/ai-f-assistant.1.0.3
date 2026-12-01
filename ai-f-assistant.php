@@ -2,8 +2,8 @@
 /**
  * Plugin Name:       AI 文章润色助手 (AI Content Assistant)
  * Plugin URI:        https://www.fohok.xin/product/ai-f-assistant
- * Description:       文章编辑页里塞一个AI助手，兼容OpenAI格式的/chat/completions接口（官方/中转/自建都行）。润色、扩写、缩写、续写、摘要、SEO标题、翻译、要点提炼。
- * Version:           1.0.3
+ * Description:       文章编辑页里塞一个AI助手，兼容OpenAI格式的/chat/completions接口（官方/中转/自建都行）。润色、扩写、缩写、续写、校对、大纲、摘要、Meta描述、SEO标题、标签建议、内容诊断、翻译、要点提炼。
+ * Version:           1.1.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            fohok(open-fohok)
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'ACA_VERSION', '1.0.3' );
+define( 'ACA_VERSION', '1.1.0' );
 define( 'ACA_PLUGIN_FILE', __FILE__ );
 define( 'ACA_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ACA_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -24,6 +24,7 @@ define( 'ACA_OPTION_KEY', 'aca_settings' );
 define( 'ACA_LOG_TABLE', 'aca_usage_log' );
 
 require_once ACA_PLUGIN_DIR . 'includes/class-aca-crypto.php';
+require_once ACA_PLUGIN_DIR . 'includes/class-aca-updater.php';
 require_once ACA_PLUGIN_DIR . 'includes/class-aca-settings.php';
 require_once ACA_PLUGIN_DIR . 'includes/class-aca-ai-client.php';
 require_once ACA_PLUGIN_DIR . 'includes/class-aca-prompts.php';
@@ -53,6 +54,7 @@ final class AI_Content_Assistant {
 		register_deactivation_hook( ACA_PLUGIN_FILE, array( $this, 'on_deactivate' ) );
 
 		add_action( 'plugins_loaded', array( $this, 'load_textdomain' ) );
+		add_action( 'plugins_loaded', array( $this, 'maybe_upgrade' ), 5 );
 		add_action( 'plugins_loaded', array( $this, 'init_modules' ) );
 
 		add_action( 'admin_notices', array( $this, 'maybe_show_setup_notice' ) );
@@ -62,12 +64,18 @@ final class AI_Content_Assistant {
 		load_plugin_textdomain( 'ai-content-assistant', false, dirname( plugin_basename( ACA_PLUGIN_FILE ) ) . '/languages' );
 	}
 
+	// 覆盖式升级（FTP 覆盖 / 自动更新）不会触发激活钩子，库表结构变更得自己补
+	public function maybe_upgrade() {
+		ACA_Logger::maybe_upgrade();
+	}
+
 	public function init_modules() {
 		ACA_Settings::instance();
 		ACA_Prompts::instance();
 		ACA_Logger::instance();
 		ACA_Editor::instance();
 		ACA_Ajax::instance();
+		ACA_Updater::instance();
 
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
 			ACA_CLI::register();
@@ -76,14 +84,21 @@ final class AI_Content_Assistant {
 
 	public function on_activate() {
 		ACA_Logger::create_table();
+		update_option( 'aca_db_version', ACA_VERSION );
 
 		$defaults = ACA_Settings::get_defaults();
 		if ( false === get_option( ACA_OPTION_KEY ) ) {
 			add_option( ACA_OPTION_KEY, $defaults );
 		}
 
-		if ( false === get_option( 'aca_db_version' ) ) {
-			add_option( 'aca_db_version', ACA_VERSION );
+		// 老用户升级上来时，把新增的功能补进已启用的功能列表，不然升级完发现功能"消失"了
+		$saved = get_option( ACA_OPTION_KEY );
+		if ( is_array( $saved ) && isset( $saved['enabled_features'] ) ) {
+			$saved['enabled_features'] = array_values( array_unique( array_merge(
+				(array) $saved['enabled_features'],
+				$defaults['enabled_features']
+			) ) );
+			update_option( ACA_OPTION_KEY, $saved );
 		}
 
 		flush_rewrite_rules();
@@ -114,4 +129,3 @@ final class AI_Content_Assistant {
 }
 
 AI_Content_Assistant::instance();
-

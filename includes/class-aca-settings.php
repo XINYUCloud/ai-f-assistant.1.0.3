@@ -30,10 +30,23 @@ class ACA_Settings {
 			'temperature'        => 0.7,
 			'max_tokens'         => 2000,
 			'timeout'            => 60,
-			'enabled_features'   => array( 'polish', 'expand', 'shrink', 'continue', 'summary', 'seo_title', 'translate', 'bullet' ),
+			'enabled_features'   => array( 'polish', 'expand', 'shrink', 'continue', 'proofread', 'outline', 'summary', 'meta_desc', 'seo_title', 'translate', 'bullet' ),
 			'daily_quota'        => 0, // 0 = 不限制
 			'log_retention_days' => 30,
 			'purge_on_uninstall' => false,
+
+			// 写作风格：编辑器面板里默认选中的那一项
+			'default_style'      => 'default',
+
+			// 成本估算，填的是"每 100 万 token 的单价"，0 表示不估算
+			'price_input'        => 0,
+			'price_output'       => 0,
+			'currency'           => 'CNY',
+
+			// 自动更新 & 更新源
+			'auto_update'        => false,
+			'github_repo'        => ACA_Updater::DEFAULT_REPO,
+			'github_token_encrypted' => '',
 		);
 	}
 
@@ -50,6 +63,52 @@ class ACA_Settings {
 		}
 		$decrypted = ACA_Crypto::decrypt( $settings['api_key_encrypted'] );
 		return is_string( $decrypted ) ? $decrypted : '';
+	}
+
+	public static function get_currency_symbol() {
+		$settings = self::get_settings();
+		return 'USD' === $settings['currency'] ? '$' : '¥';
+	}
+
+	/**
+	 * 按设置的单价估算一次调用的花费（单位：货币元）
+	 *
+	 * @param array $usage prompt_tokens / completion_tokens / total_tokens
+	 * @param array $settings 可传外部覆盖值，默认读库
+	 * @return float
+	 */
+	public static function calc_cost( $usage, $settings = null ) {
+		if ( null === $settings ) {
+			$settings = self::get_settings();
+		}
+
+		$price_in  = isset( $settings['price_input'] ) ? (float) $settings['price_input'] : 0;
+		$price_out = isset( $settings['price_output'] ) ? (float) $settings['price_output'] : 0;
+
+		if ( $price_in <= 0 && $price_out <= 0 ) {
+			return 0.0;
+		}
+
+		$prompt_tokens     = isset( $usage['prompt_tokens'] ) ? (float) $usage['prompt_tokens'] : 0;
+		$completion_tokens = isset( $usage['completion_tokens'] ) ? (float) $usage['completion_tokens'] : 0;
+
+		return ( $prompt_tokens / 1000000 * $price_in ) + ( $completion_tokens / 1000000 * $price_out );
+	}
+
+	/**
+	 * 格式化金额。小额保留 4 位，免得全显示成 0.00
+	 *
+	 * @param float $amount
+	 * @return string
+	 */
+	public static function format_cost( $amount ) {
+		$amount = (float) $amount;
+		$symbol = self::get_currency_symbol();
+
+		if ( $amount > 0 && $amount < 0.01 ) {
+			return $symbol . number_format_i18n( $amount, 4 );
+		}
+		return $symbol . number_format_i18n( $amount, 2 );
 	}
 
 	public function register_menu() {
@@ -74,16 +133,17 @@ class ACA_Settings {
 
 		$existing = self::get_settings();
 
-		$base_url = isset( $_POST['api_base_url'] ) ? esc_url_raw( trim( wp_unslash( $_POST['api_base_url'] ) ) ) : '';
-		$model    = isset( $_POST['model'] ) ? sanitize_text_field( wp_unslash( $_POST['model'] ) ) : 'gpt-3.5-turbo';
-		$temp     = isset( $_POST['temperature'] ) ? (float) $_POST['temperature'] : 0.7;
-		$maxtok   = isset( $_POST['max_tokens'] ) ? absint( $_POST['max_tokens'] ) : 2000;
-		$timeout  = isset( $_POST['timeout'] ) ? absint( $_POST['timeout'] ) : 60;
-		$quota    = isset( $_POST['daily_quota'] ) ? absint( $_POST['daily_quota'] ) : 0;
+		$base_url  = isset( $_POST['api_base_url'] ) ? esc_url_raw( trim( wp_unslash( $_POST['api_base_url'] ) ) ) : '';
+		$model     = isset( $_POST['model'] ) ? sanitize_text_field( wp_unslash( $_POST['model'] ) ) : 'gpt-3.5-turbo';
+		$temp      = isset( $_POST['temperature'] ) ? (float) $_POST['temperature'] : 0.7;
+		$maxtok    = isset( $_POST['max_tokens'] ) ? absint( $_POST['max_tokens'] ) : 2000;
+		$timeout   = isset( $_POST['timeout'] ) ? absint( $_POST['timeout'] ) : 60;
+		$quota     = isset( $_POST['daily_quota'] ) ? absint( $_POST['daily_quota'] ) : 0;
 		$retention = isset( $_POST['log_retention_days'] ) ? absint( $_POST['log_retention_days'] ) : 30;
 		$purge_on_uninstall = isset( $_POST['purge_on_uninstall'] ) && '1' === $_POST['purge_on_uninstall'];
 
-		$features_all = array( 'polish', 'expand', 'shrink', 'continue', 'summary', 'seo_title', 'translate', 'bullet' );
+		// 功能白名单直接从内置功能表里取，以后加功能不用再改这里
+		$features_all = array_keys( ACA_Prompts::get_builtin_prompts() );
 		$features     = array();
 		if ( isset( $_POST['enabled_features'] ) && is_array( $_POST['enabled_features'] ) ) {
 			foreach ( wp_unslash( $_POST['enabled_features'] ) as $f ) {
@@ -92,6 +152,24 @@ class ACA_Settings {
 					$features[] = $f;
 				}
 			}
+		}
+
+		$styles = array_keys( ACA_Prompts::get_styles() );
+		$style  = isset( $_POST['default_style'] ) ? sanitize_key( $_POST['default_style'] ) : 'default';
+		if ( ! in_array( $style, $styles, true ) ) {
+			$style = 'default';
+		}
+
+		$price_in  = isset( $_POST['price_input'] ) ? (float) $_POST['price_input'] : 0;
+		$price_out = isset( $_POST['price_output'] ) ? (float) $_POST['price_output'] : 0;
+		$currency  = isset( $_POST['currency'] ) && 'USD' === $_POST['currency'] ? 'USD' : 'CNY';
+
+		$repo = isset( $_POST['github_repo'] ) ? trim( wp_unslash( $_POST['github_repo'] ) ) : '';
+		// 只要 owner/repo 这种格式，别把整条 URL 粘进来
+		$repo = preg_replace( '#^https?://github\.com/#i', '', $repo );
+		$repo = trim( (string) $repo, "/ \t\n\r\0\x0B" );
+		if ( '' !== $repo && ! preg_match( '#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $repo ) ) {
+			$repo = ACA_Updater::DEFAULT_REPO;
 		}
 
 		$new_settings = array(
@@ -105,6 +183,14 @@ class ACA_Settings {
 			'log_retention_days' => max( 0, min( 365, $retention ) ),
 			'purge_on_uninstall' => $purge_on_uninstall,
 			'api_key_encrypted'  => $existing['api_key_encrypted'],
+
+			'default_style'      => $style,
+			'price_input'        => max( 0, $price_in ),
+			'price_output'       => max( 0, $price_out ),
+			'currency'           => $currency,
+			'auto_update'        => isset( $_POST['auto_update'] ) && '1' === $_POST['auto_update'],
+			'github_repo'        => '' !== $repo ? $repo : ACA_Updater::DEFAULT_REPO,
+			'github_token_encrypted' => $existing['github_token_encrypted'],
 		);
 
 		// 仅当用户填写了新密钥时才更新加密值；留空则保留原有密钥（避免每次保存都要求重新输入）
@@ -118,12 +204,30 @@ class ACA_Settings {
 			}
 		}
 
+		// GitHub Token 同样的套路：留空保留，勾选清除才删
+		if ( isset( $_POST['github_token'] ) ) {
+			$raw_token = trim( wp_unslash( $_POST['github_token'] ) );
+			if ( '' !== $raw_token && '********' !== $raw_token ) {
+				$encrypted = ACA_Crypto::encrypt( $raw_token );
+				if ( false !== $encrypted ) {
+					$new_settings['github_token_encrypted'] = $encrypted;
+				}
+			}
+		}
+		if ( isset( $_POST['clear_github_token'] ) && '1' === $_POST['clear_github_token'] ) {
+			$new_settings['github_token_encrypted'] = '';
+		}
+
 		// 支持一键清除密钥
 		if ( isset( $_POST['clear_api_key'] ) && '1' === $_POST['clear_api_key'] ) {
 			$new_settings['api_key_encrypted'] = '';
 		}
 
 		update_option( ACA_OPTION_KEY, $new_settings );
+
+		// 仓库或 Token 变了，缓存的 Release 信息就过期了
+		delete_transient( ACA_Updater::CACHE_KEY );
+		delete_site_transient( 'update_plugins' );
 
 		wp_safe_redirect( add_query_arg( array( 'page' => 'aca-settings', 'aca_updated' => '1' ), admin_url( 'options-general.php' ) ) );
 		exit;
@@ -180,6 +284,15 @@ class ACA_Settings {
 			$decrypted = self::get_decrypted_api_key();
 			$masked    = $decrypted ? ACA_Crypto::mask( $decrypted ) : __( '（无法解密，请重新填写）', 'ai-content-assistant' );
 		}
+
+		// 更新相关的数据都在视图里取，这里只负责把变量传过去
+		$has_github_token = ! empty( $settings['github_token_encrypted'] );
+		$github_masked    = '';
+		if ( $has_github_token ) {
+			$raw_token     = ACA_Updater::get_token();
+			$github_masked = '' !== $raw_token ? ACA_Crypto::mask( $raw_token ) : __( '（无法解密，请重新填写）', 'ai-content-assistant' );
+		}
+
 		include ACA_PLUGIN_DIR . 'includes/views/settings-page.php';
 	}
 }
