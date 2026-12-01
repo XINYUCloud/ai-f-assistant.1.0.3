@@ -22,6 +22,19 @@ class ACA_Settings {
 		add_action( 'admin_post_aca_test_connection', array( $this, 'handle_test_connection' ) );
 	}
 
+	/**
+	 * 默认开启的功能 = 全部内置功能。
+	 * 1.2.0 起不再手写一份 key 列表，加了新功能忘了同步这种情况直接消失。
+	 *
+	 * @return array
+	 */
+	public static function get_all_feature_keys() {
+		if ( ! class_exists( 'ACA_Prompts' ) ) {
+			return array();
+		}
+		return array_keys( ACA_Prompts::get_builtin_prompts() );
+	}
+
 	public static function get_defaults() {
 		return array(
 			'api_base_url'       => '',
@@ -30,7 +43,7 @@ class ACA_Settings {
 			'temperature'        => 0.7,
 			'max_tokens'         => 2000,
 			'timeout'            => 60,
-			'enabled_features'   => array( 'polish', 'expand', 'shrink', 'continue', 'proofread', 'outline', 'summary', 'meta_desc', 'seo_title', 'translate', 'bullet' ),
+			'enabled_features'   => self::get_all_feature_keys(),
 			'daily_quota'        => 0, // 0 = 不限制
 			'log_retention_days' => 30,
 			'purge_on_uninstall' => false,
@@ -43,16 +56,28 @@ class ACA_Settings {
 			'price_output'       => 0,
 			'currency'           => 'CNY',
 
-			// 自动更新 & 更新源
+			// 自动更新
 			'auto_update'        => false,
-			'github_repo'        => ACA_Updater::DEFAULT_REPO,
-			'github_token_encrypted' => '',
+
+			// 稳定性相关
+			'max_input_chars'    => 8000, // 单次提交的正文字符上限
+			'retry_count'        => 1,    // 网络抖动/限流时的重试次数
+			'min_interval'       => 1,    // 同一用户两次调用的最小间隔（秒）
+			'strip_markdown'     => true, // 自动清洗模型输出里的 Markdown 标记
 		);
 	}
 
 	public static function get_settings() {
 		$saved = get_option( ACA_OPTION_KEY, array() );
-		return wp_parse_args( $saved, self::get_defaults() );
+		if ( ! is_array( $saved ) ) {
+			$saved = array();
+		}
+		$settings = wp_parse_args( $saved, self::get_defaults() );
+
+		// 老版本可能存着已下线的 key（仓库/Token），顺手剔掉，别一直躺在 options 里
+		unset( $settings['github_repo'], $settings['github_token_encrypted'] );
+
+		return $settings;
 	}
 
 	// 只在真正要发请求的时候才解密，别的地方不要碰这个方法
@@ -63,6 +88,57 @@ class ACA_Settings {
 		}
 		$decrypted = ACA_Crypto::decrypt( $settings['api_key_encrypted'] );
 		return is_string( $decrypted ) ? $decrypted : '';
+	}
+
+	/**
+	 * 升级后把新增的功能自动补进"已启用"列表，同时不覆盖用户手动关掉的老功能。
+	 *
+	 * 做法：记录一份"曾经出现过的功能"清单，新版本里出现但清单里没有的，
+	 * 才算新功能，自动勾上；用户手动取消的不会因为升级又被打开。
+	 *
+	 * @return bool 是否有改动
+	 */
+	public static function maybe_sync_features() {
+		$all = self::get_all_feature_keys();
+		if ( empty( $all ) ) {
+			return false;
+		}
+
+		$saved_option = get_option( ACA_OPTION_KEY, false );
+		if ( false === $saved_option ) {
+			return false; // 还没安装配置过，激活流程会写默认值
+		}
+		$saved = is_array( $saved_option ) ? $saved_option : array();
+
+		$known = get_option( 'aca_known_features', array() );
+		$known = is_array( $known ) ? $known : array();
+
+		// 从 1.1.x 升上来的站点没有这份清单，用当年的 13 个功能当基线，
+		// 这样"用户手动关掉的老功能"不会被重新打开，只有真正新增的才会补上
+		if ( empty( $known ) ) {
+			$known = array( 'polish', 'expand', 'shrink', 'continue', 'proofread', 'outline', 'summary', 'meta_desc', 'seo_title', 'tags', 'audit', 'translate', 'bullet' );
+		}
+
+		$brand_new = array_values( array_diff( $all, $known ) );
+		$enabled   = isset( $saved['enabled_features'] ) && is_array( $saved['enabled_features'] )
+			? $saved['enabled_features']
+			: array();
+
+		$changed = false;
+		if ( ! empty( $brand_new ) ) {
+			$merged = array_values( array_unique( array_merge( $enabled, $brand_new ) ) );
+			if ( $merged !== $enabled ) {
+				$saved['enabled_features'] = $merged;
+				update_option( ACA_OPTION_KEY, $saved );
+				$changed = true;
+			}
+		}
+
+		if ( array_diff( $all, $known ) || array_diff( $known, $all ) ) {
+			update_option( 'aca_known_features', $all );
+		}
+
+		return $changed;
 	}
 
 	public static function get_currency_symbol() {
@@ -143,7 +219,7 @@ class ACA_Settings {
 		$purge_on_uninstall = isset( $_POST['purge_on_uninstall'] ) && '1' === $_POST['purge_on_uninstall'];
 
 		// 功能白名单直接从内置功能表里取，以后加功能不用再改这里
-		$features_all = array_keys( ACA_Prompts::get_builtin_prompts() );
+		$features_all = self::get_all_feature_keys();
 		$features     = array();
 		if ( isset( $_POST['enabled_features'] ) && is_array( $_POST['enabled_features'] ) ) {
 			foreach ( wp_unslash( $_POST['enabled_features'] ) as $f ) {
@@ -164,13 +240,9 @@ class ACA_Settings {
 		$price_out = isset( $_POST['price_output'] ) ? (float) $_POST['price_output'] : 0;
 		$currency  = isset( $_POST['currency'] ) && 'USD' === $_POST['currency'] ? 'USD' : 'CNY';
 
-		$repo = isset( $_POST['github_repo'] ) ? trim( wp_unslash( $_POST['github_repo'] ) ) : '';
-		// 只要 owner/repo 这种格式，别把整条 URL 粘进来
-		$repo = preg_replace( '#^https?://github\.com/#i', '', $repo );
-		$repo = trim( (string) $repo, "/ \t\n\r\0\x0B" );
-		if ( '' !== $repo && ! preg_match( '#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $repo ) ) {
-			$repo = ACA_Updater::DEFAULT_REPO;
-		}
+		$max_input   = isset( $_POST['max_input_chars'] ) ? absint( $_POST['max_input_chars'] ) : 8000;
+		$retry_count = isset( $_POST['retry_count'] ) ? absint( $_POST['retry_count'] ) : 1;
+		$min_int     = isset( $_POST['min_interval'] ) ? absint( $_POST['min_interval'] ) : 0;
 
 		$new_settings = array(
 			'api_base_url'       => $base_url,
@@ -189,8 +261,11 @@ class ACA_Settings {
 			'price_output'       => max( 0, $price_out ),
 			'currency'           => $currency,
 			'auto_update'        => isset( $_POST['auto_update'] ) && '1' === $_POST['auto_update'],
-			'github_repo'        => '' !== $repo ? $repo : ACA_Updater::DEFAULT_REPO,
-			'github_token_encrypted' => $existing['github_token_encrypted'],
+
+			'max_input_chars'    => max( 1000, min( 30000, $max_input ) ),
+			'retry_count'        => max( 0, min( 3, $retry_count ) ),
+			'min_interval'       => max( 0, min( 60, $min_int ) ),
+			'strip_markdown'     => isset( $_POST['strip_markdown'] ) && '1' === $_POST['strip_markdown'],
 		);
 
 		// 仅当用户填写了新密钥时才更新加密值；留空则保留原有密钥（避免每次保存都要求重新输入）
@@ -204,29 +279,18 @@ class ACA_Settings {
 			}
 		}
 
-		// GitHub Token 同样的套路：留空保留，勾选清除才删
-		if ( isset( $_POST['github_token'] ) ) {
-			$raw_token = trim( wp_unslash( $_POST['github_token'] ) );
-			if ( '' !== $raw_token && '********' !== $raw_token ) {
-				$encrypted = ACA_Crypto::encrypt( $raw_token );
-				if ( false !== $encrypted ) {
-					$new_settings['github_token_encrypted'] = $encrypted;
-				}
-			}
-		}
-		if ( isset( $_POST['clear_github_token'] ) && '1' === $_POST['clear_github_token'] ) {
-			$new_settings['github_token_encrypted'] = '';
-		}
-
 		// 支持一键清除密钥
 		if ( isset( $_POST['clear_api_key'] ) && '1' === $_POST['clear_api_key'] ) {
 			$new_settings['api_key_encrypted'] = '';
 		}
 
 		update_option( ACA_OPTION_KEY, $new_settings );
+		update_option( 'aca_known_features', $features_all );
 
-		// 仓库或 Token 变了，缓存的 Release 信息就过期了
+		// 接口配置变了，缓存的 Release 信息就过期了；顺手把熔断和并发锁也清掉
 		delete_transient( ACA_Updater::CACHE_KEY );
+		delete_transient( 'aca_api_breaker' );
+		delete_transient( 'aca_api_fail_count' );
 		delete_site_transient( 'update_plugins' );
 
 		wp_safe_redirect( add_query_arg( array( 'page' => 'aca-settings', 'aca_updated' => '1' ), admin_url( 'options-general.php' ) ) );
@@ -283,14 +347,6 @@ class ACA_Settings {
 		if ( $has_key ) {
 			$decrypted = self::get_decrypted_api_key();
 			$masked    = $decrypted ? ACA_Crypto::mask( $decrypted ) : __( '（无法解密，请重新填写）', 'ai-content-assistant' );
-		}
-
-		// 更新相关的数据都在视图里取，这里只负责把变量传过去
-		$has_github_token = ! empty( $settings['github_token_encrypted'] );
-		$github_masked    = '';
-		if ( $has_github_token ) {
-			$raw_token     = ACA_Updater::get_token();
-			$github_masked = '' !== $raw_token ? ACA_Crypto::mask( $raw_token ) : __( '（无法解密，请重新填写）', 'ai-content-assistant' );
 		}
 
 		include ACA_PLUGIN_DIR . 'includes/views/settings-page.php';

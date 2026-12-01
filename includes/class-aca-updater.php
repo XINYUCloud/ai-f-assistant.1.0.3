@@ -13,11 +13,14 @@ if ( ! defined( 'ABSPATH' ) ) {
  * - 同一个接口不能每次进后台都调，GitHub 没登录时每个 IP 只有 60 次/小时，缓存 6 小时。
  * - GitHub 打出来的包顶层目录叫 `仓库名-版本号`，直接丢进 plugins 目录会变成一个乱七八糟
  *   的文件夹名，WordPress 会当成新插件。所以要用 upgrader_source_selection 改成当前插件目录名。
- * - 私有仓库或嫌额度不够，可以在设置里填一个 Token，下载和接口请求都会带上。
+ *
+ * 1.2.0 起更新源固定指向官方仓库，设置页里不再暴露"仓库地址 / GitHub Token"两项：
+ * 这两个输入框除了给用户制造配置负担，还多了一个把 Token 写进 options 表的攻击面。
+ * 想换源（比如自己 fork 维护）用 `aca_update_repo` 过滤器，一行代码的事。
  */
 class ACA_Updater {
 
-	// 默认仓库，允许在设置页改（自己 fork 一份继续用的情况）
+	// 官方仓库。改这里或挂 aca_update_repo 过滤器都行
 	const DEFAULT_REPO = 'XINYUCloud/ai-f-assistant.1.0.3';
 
 	const CACHE_KEY = 'aca_latest_release';
@@ -40,24 +43,53 @@ class ACA_Updater {
 		add_filter( 'pre_set_site_transient_update_plugins', array( $this, 'inject_update' ) );
 		add_filter( 'plugins_api', array( $this, 'plugin_information' ), 20, 3 );
 		add_filter( 'upgrader_source_selection', array( $this, 'fix_source_dir' ), 10, 4 );
-		add_filter( 'http_request_args', array( $this, 'maybe_add_auth' ), 10, 2 );
 		add_filter( 'auto_update_plugin', array( $this, 'maybe_auto_update' ), 10, 2 );
 		add_action( 'upgrader_process_complete', array( $this, 'flush_cache' ), 10, 2 );
 
 		add_action( 'admin_post_aca_check_update', array( $this, 'handle_manual_check' ) );
 		add_action( 'admin_notices', array( $this, 'maybe_show_update_notice' ) );
+
+		// 每天自己刷一次版本信息：不点设置页也能在"插件"列表看到更新提示
+		add_action( 'aca_daily_update_check', array( $this, 'cron_check' ) );
+		if ( ! wp_next_scheduled( 'aca_daily_update_check' ) ) {
+			wp_schedule_event( time() + 3 * HOUR_IN_SECONDS, 'daily', 'aca_daily_update_check' );
+		}
+	}
+
+	/**
+	 * 每日计划任务：强制拉一次 Release 填充缓存
+	 */
+	public function cron_check() {
+		// 只在后台或 CRON 环境跑，前台请求没必要触发外部请求
+		if ( ! is_admin() && ! ( defined( 'DOING_CRON' ) && DOING_CRON ) ) {
+			return;
+		}
+		$this->get_latest_release( true );
 	}
 
 	/* ---------------------------------------------------------------------
 	 * 基础信息
 	 * ------------------------------------------------------------------ */
 
+	/**
+	 * 更新源仓库，固定官方仓库；需要换源用过滤器覆盖
+	 *
+	 * @return string
+	 */
 	public static function get_repo() {
-		$settings = ACA_Settings::get_settings();
-		$repo     = isset( $settings['github_repo'] ) ? trim( (string) $settings['github_repo'] ) : '';
-		if ( '' === $repo ) {
-			$repo = self::DEFAULT_REPO;
+		$repo = (string) self::DEFAULT_REPO;
+
+		/**
+		 * @param string $repo owner/repo
+		 */
+		$repo = (string) apply_filters( 'aca_update_repo', $repo );
+		$repo = trim( $repo, "/ \t\n\r\0\x0B" );
+
+		// 只接受 owner/repo，别让过滤器把整条 URL 塞进来
+		if ( '' === $repo || ! preg_match( '#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $repo ) ) {
+			return self::DEFAULT_REPO;
 		}
+
 		return $repo;
 	}
 
@@ -70,17 +102,13 @@ class ACA_Updater {
 	}
 
 	/**
-	 * 取 GitHub Token（可选）。填了就用，没填也不影响公开仓库。
+	 * 私有源需要鉴权时，用过滤器补一个 Token（默认不带任何凭证）
 	 *
 	 * @return string
 	 */
 	public static function get_token() {
-		$settings = ACA_Settings::get_settings();
-		if ( empty( $settings['github_token_encrypted'] ) ) {
-			return '';
-		}
-		$token = ACA_Crypto::decrypt( $settings['github_token_encrypted'] );
-		return is_string( $token ) ? trim( $token ) : '';
+		$token = (string) apply_filters( 'aca_update_token', '' );
+		return trim( $token );
 	}
 
 	/* ---------------------------------------------------------------------
@@ -253,14 +281,14 @@ class ACA_Updater {
 			if ( '0' === (string) $remaining ) {
 				return new WP_Error(
 					'aca_rate_limited',
-					__( 'GitHub 接口调用次数用完了（未登录时每小时 60 次）。过一个小时再试，或者在设置里填一个 GitHub Token。', 'ai-content-assistant' )
+					__( 'GitHub 接口调用次数用完了（未登录时每小时 60 次，按服务器 IP 算）。过一个小时再点"立即检查更新"，或者等每日计划任务自动检查。', 'ai-content-assistant' )
 				);
 			}
-			return new WP_Error( 'aca_http_403', __( 'GitHub 拒绝了这次请求（403），如果是私有仓库，请在设置里填一个有权访问的 Token。', 'ai-content-assistant' ) );
+			return new WP_Error( 'aca_http_403', __( 'GitHub 拒绝了这次请求（403）。如果是公司网络或代理拦截，换一台服务器再试。', 'ai-content-assistant' ) );
 		}
 
 		if ( 404 === $code ) {
-			return new WP_Error( 'aca_http_404', __( '仓库不存在或没有发布版本（404），检查设置里的仓库名。', 'ai-content-assistant' ) );
+			return new WP_Error( 'aca_http_404', __( '仓库或发行版不存在（404）。如果你是自行改过更新源的，检查一下仓库名。', 'ai-content-assistant' ) );
 		}
 
 		if ( $code < 200 || $code >= 300 ) {
@@ -372,7 +400,7 @@ class ACA_Updater {
 			$changelog = '<p>' . esc_html__( '这个版本没有写更新说明。', 'ai-content-assistant' ) . '</p>';
 		}
 
-		$description = '<p>' . esc_html__( '在 WordPress 编辑页里直接调用 OpenAI 兼容接口做润色、扩写、缩写、续写、摘要、SEO 标题、校对、大纲、Meta 描述、内容诊断与标签建议。', 'ai-content-assistant' ) . '</p>';
+		$description = '<p>' . esc_html__( '在 WordPress 编辑页里直接调用 OpenAI 兼容接口写作：润色、扩写、缩写、续写、改写、通俗化、导语结尾、小标题、案例类比、校对、可读性、去冗余、逻辑梳理、事实核查、语气检查、合规扫描、术语表、目录、分层摘要、SEO 标题/Meta/关键词/别名/内链/体检、标签、翻译、社交文案、短视频脚本、邮件简报、卖点、评论回复、钩子与行动号召。', 'ai-content-assistant' ) . '</p>';
 		$description .= '<p>' . sprintf(
 			/* translators: %s: 当前版本号 */
 			esc_html__( '当前安装版本：%s', 'ai-content-assistant' ),
@@ -447,31 +475,6 @@ class ACA_Updater {
 		}
 
 		return trailingslashit( $desired );
-	}
-
-	/**
-	 * 下载 GitHub 的包（私有仓库）时带上 Token
-	 *
-	 * @param array  $args
-	 * @param string $url
-	 * @return array
-	 */
-	public function maybe_add_auth( $args, $url ) {
-		if ( false === strpos( $url, 'api.github.com' ) && false === strpos( $url, 'codeload.github.com' ) && false === strpos( $url, 'objects.githubusercontent.com' ) ) {
-			return $args;
-		}
-
-		$token = self::get_token();
-		if ( '' === $token ) {
-			return $args;
-		}
-
-		if ( ! isset( $args['headers'] ) || ! is_array( $args['headers'] ) ) {
-			$args['headers'] = array();
-		}
-		$args['headers']['Authorization'] = 'Bearer ' . $token;
-
-		return $args;
 	}
 
 	/**

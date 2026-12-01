@@ -32,6 +32,33 @@ class ACA_Logger {
 		return $wpdb->prefix . ACA_LOG_TABLE;
 	}
 
+	/**
+	 * 表在不在。1.2.0 之前每个写日志的地方都假设表一定存在，
+	 * 一旦被"优化插件"清了自定义表，整个编辑页会直接 500。
+	 * 这里查一次并缓存结果，不在就顺手建一次。
+	 *
+	 * @return bool
+	 */
+	public static function table_exists() {
+		global $wpdb;
+
+		static $checked = null;
+		if ( null !== $checked ) {
+			return $checked;
+		}
+
+		$table = self::table_name();
+		$found = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) );
+
+		if ( $found !== $table ) {
+			self::create_table();
+			$found = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) );
+		}
+
+		$checked = ( $found === $table );
+		return $checked;
+	}
+
 	// 建库表，激活钩子和版本升级时都调
 	public static function create_table() {
 		global $wpdb;
@@ -80,9 +107,16 @@ class ACA_Logger {
 	public static function log( $user_id, $post_id, $feature, $usage = array(), $status = 'success', $error_message = '', $meta = array() ) {
 		global $wpdb;
 
+		// 表挂了也不能影响主流程，记录只是附带品
+		if ( ! self::table_exists() ) {
+			return false;
+		}
+
 		$cost = isset( $meta['cost'] ) ? (float) $meta['cost'] : 0;
 
-		$wpdb->insert(
+		$suppress = $wpdb->suppress_errors( true );
+
+		$inserted = $wpdb->insert(
 			self::table_name(),
 			array(
 				'user_id'            => (int) $user_id,
@@ -99,11 +133,39 @@ class ACA_Logger {
 			),
 			array( '%d', '%d', '%s', '%s', '%d', '%d', '%d', '%f', '%s', '%s', '%s' )
 		);
+
+		$wpdb->suppress_errors( $suppress );
+
+		return false !== $inserted;
+	}
+
+	/**
+	 * 最近 N 小时的失败次数，系统自检和仪表盘都会用
+	 *
+	 * @param int $hours
+	 * @return int
+	 */
+	public static function count_recent_failures( $hours = 24 ) {
+		global $wpdb;
+		if ( ! self::table_exists() ) {
+			return 0;
+		}
+		$table = self::table_name();
+		$since = gmdate( 'Y-m-d H:i:s', time() - max( 1, (int) $hours ) * HOUR_IN_SECONDS );
+
+		return (int) $wpdb->get_var(
+			$wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE status = 'failed' AND created_at >= %s", $since )
+		);
 	}
 
 	// 每日额度限制要用到，算今天成功调用了几次
 	public static function get_today_count_for_user( $user_id ) {
 		global $wpdb;
+
+		if ( ! self::table_exists() ) {
+			return 0;
+		}
+
 		$table = self::table_name();
 
 		$today_start = current_time( 'Y-m-d' ) . ' 00:00:00';
@@ -125,6 +187,10 @@ class ACA_Logger {
 
 		if ( $days <= 0 ) {
 			return; // 0 表示永久保留
+		}
+
+		if ( ! self::table_exists() ) {
+			return;
 		}
 
 		global $wpdb;
@@ -153,6 +219,12 @@ class ACA_Logger {
 
 	public function render_dashboard_widget() {
 		global $wpdb;
+
+		if ( ! self::table_exists() ) {
+			echo '<p>' . esc_html__( '使用记录表不存在，可能是数据库权限不足。到「设置 → AI 润色助手 → 系统状态」点一下"一键修复"。', 'ai-content-assistant' ) . '</p>';
+			return;
+		}
+
 		$table = self::table_name();
 
 		$settings   = ACA_Settings::get_settings();
@@ -174,10 +246,10 @@ class ACA_Logger {
 		// 近7天每日成功调用数，画一个简单的 mini 柱状图
 		$last7_days = array();
 		for ( $i = 6; $i >= 0; $i-- ) {
-			$day = wp_date( 'Y-m-d', strtotime( '-' . $i . ' days', current_time( 'timestamp' ) ) );
+			$day = wp_date( 'Y-m-d', strtotime( '-' . $i . ' days', time() ) );
 			$last7_days[ $day ] = 0;
 		}
-		$week_start = wp_date( 'Y-m-d', strtotime( '-6 days', current_time( 'timestamp' ) ) );
+		$week_start = wp_date( 'Y-m-d', strtotime( '-6 days', time() ) );
 		$trend_rows = $wpdb->get_results(
 			$wpdb->prepare(
 				"SELECT DATE(created_at) AS d, COUNT(*) AS c FROM {$table} WHERE status = 'success' AND created_at >= %s GROUP BY DATE(created_at)",

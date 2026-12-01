@@ -85,3 +85,29 @@
 	margin: 0.5em 0;
 	font-size: 12px;
 }
+
+/* 超长/截断这类需要用户注意但不是错误的提示 */
+.aca-hint-warn {
+	color: #8a6d00;
+	background: #fff8e5;
+	border-left: 3px solid #dba617;
+	padding: 6px 8px;
+	margin: 8px 0 0;
+}
+
+/* 结果区里的 notice 别挤在一起 */
+.aca-result-box .components-notice {
+	margin: 0 0 8px;
+}
+
+/* 分类/功能下拉在侧边栏里撑满宽度 */
+.aca-classic-panel select {
+	max-width: 100%;
+}
+
+.aca-classic-panel #aca-cat-wrap label {
+	display: block;
+	font-weight: 600;
+	font-size: 12px;
+	margin-bottom: 4px;
+}

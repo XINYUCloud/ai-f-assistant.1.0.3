@@ -133,4 +133,121 @@ class ACA_CLI {
 
 		WP_CLI::success( '升级完成，当前版本：' . $new_version );
 	}
+
+	/**
+	 * 环境与配置自检（等同设置页的"系统状态"）
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp aca health
+	 */
+	public function health( $args, $assoc_args ) {
+		$checks = ACA_Health::run_checks();
+		$rows   = array();
+
+		foreach ( $checks as $check ) {
+			$rows[] = array(
+				'item'   => $check['label'],
+				'value'  => $check['value'],
+				'status' => strtoupper( $check['status'] ),
+				'note'   => $check['hint'],
+			);
+		}
+
+		WP_CLI\Utils\format_items( 'table', $rows, array( 'item', 'value', 'status', 'note' ) );
+
+		if ( 'ok' === ACA_Health::overall_status( $checks ) ) {
+			WP_CLI::success( '全部检查通过。' );
+			return;
+		}
+
+		WP_CLI::warning( '有需要处理的项，见上面的 status 与 note 列。执行 wp aca repair 可自动修复常见问题。' );
+	}
+
+	/**
+	 * 修复常见问题：重建表、重挂计划任务、清缓存与熔断、补齐功能开关
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp aca repair
+	 */
+	public function repair( $args, $assoc_args ) {
+		ACA_Logger::create_table();
+		update_option( 'aca_db_version', ACA_VERSION );
+
+		wp_clear_scheduled_hook( 'aca_daily_cleanup' );
+		wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', 'aca_daily_cleanup' );
+
+		ACA_AI_Client::reset_breaker();
+		delete_transient( ACA_Updater::CACHE_KEY );
+		delete_site_transient( 'update_plugins' );
+		ACA_Health::clear_locks();
+		ACA_Settings::maybe_sync_features();
+
+		WP_CLI::success( '已重建数据表、重挂计划任务、清理缓存与熔断状态。' );
+	}
+
+	/**
+	 * 查看或开关功能
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--list]
+	 * : 列出全部内置功能与当前开关状态
+	 *
+	 * [--enable=<keys>]
+	 * : 启用功能，逗号分隔
+	 *
+	 * [--disable=<keys>]
+	 * : 关闭功能，逗号分隔
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp aca features --list
+	 *     wp aca features --enable=seo_check,slug
+	 */
+	public function features( $args, $assoc_args ) {
+		$settings = ACA_Settings::get_settings();
+		$enabled  = (array) $settings['enabled_features'];
+		$builtin  = ACA_Prompts::get_builtin_prompts();
+		$changed  = false;
+
+		if ( ! empty( $assoc_args['enable'] ) ) {
+			foreach ( explode( ',', $assoc_args['enable'] ) as $key ) {
+				$key = sanitize_key( trim( $key ) );
+				if ( isset( $builtin[ $key ] ) && ! in_array( $key, $enabled, true ) ) {
+					$enabled[] = $key;
+					$changed   = true;
+				}
+			}
+		}
+
+		if ( ! empty( $assoc_args['disable'] ) ) {
+			foreach ( explode( ',', $assoc_args['disable'] ) as $key ) {
+				$key = sanitize_key( trim( $key ) );
+				$pos = array_search( $key, $enabled, true );
+				if ( false !== $pos ) {
+					unset( $enabled[ $pos ] );
+					$changed = true;
+				}
+			}
+		}
+
+		if ( $changed ) {
+			$settings['enabled_features'] = array_values( array_unique( $enabled ) );
+			update_option( ACA_OPTION_KEY, $settings );
+			WP_CLI::success( '功能开关已更新。' );
+			return;
+		}
+
+		$rows = array();
+		foreach ( $builtin as $key => $item ) {
+			$rows[] = array(
+				'key'    => $key,
+				'label'  => $item['label'],
+				'status' => in_array( $key, $enabled, true ) ? 'on' : 'off',
+			);
+		}
+		WP_CLI\Utils\format_items( 'table', $rows, array( 'key', 'label', 'status' ) );
+	}
 }

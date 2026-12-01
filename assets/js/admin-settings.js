@@ -5,10 +5,11 @@
 ( function ( $ ) {
 	'use strict';
 
-	// 只有这几个 tab 里的内容才是"设置表单"的一部分，Prompt模板/使用记录
+	// 只有这几个 tab 里的内容才是"设置表单"的一部分，Prompt模板/使用记录/系统状态
 	// 是各自独立的表单/展示，跟主表单的"保存设置"按钮没关系，切过去就得把按钮藏起来，
 	// 不然点了没反应
 	var SETTINGS_TABS = [ 'provider', 'features', 'advanced', 'update' ];
+	var ALL_TABS = [ 'provider', 'features', 'advanced', 'prompts', 'logs', 'update', 'health' ];
 	var ACA_TAB_KEY = 'aca_settings_tab';
 
 	// 从"立即检查更新"跳回来时会带 ?aca_tab=update，优先用它
@@ -59,7 +60,7 @@
 		function syncHashToTab() {
 			var hash = window.location.hash;
 			var tab = hash.replace( '#aca-tab-', '' );
-			if ( tab && SETTINGS_TABS.indexOf( tab ) !== -1 ) {
+			if ( tab && ALL_TABS.indexOf( tab ) !== -1 ) {
 				activateTab( tab, false );
 			}
 		}
@@ -84,11 +85,24 @@
 			$( '#model' ).val( $( this ).data( 'model' ) ).trigger( 'change' );
 		} );
 
+		// 功能开关的一键全选 / 全不选
+		$( '#aca-select-all-features' ).on( 'click', function () {
+			$( 'input[name="enabled_features[]"]' ).prop( 'checked', true );
+		} );
+		$( '#aca-clear-all-features' ).on( 'click', function () {
+			$( 'input[name="enabled_features[]"]' ).prop( 'checked', false );
+		} );
+
 		// 不同错误码给点不一样的排查提示，省得每次都要来问客服
 		var hintsByCode = {
-			aca_network_error: '通常是地址填错或者服务器出网受限，BaoTa 面板可以看下出站规则。',
+			aca_network_error: '通常是地址填错或者服务器出网受限，面板里可以看下出站规则。',
 			aca_invalid_json: '接口地址大概率漏了 /v1 或者填成了首页地址，对照服务商文档核对一下。',
 			aca_api_error: '一般是密钥错误、余额不足，或者模型名称对方不支持。',
+			aca_auth_error: '密钥无效/被禁用，或服务器 IP 不在服务商白名单里。',
+			aca_rate_limited: '被限流了，等一分钟再测，或换更高配额的套餐。',
+			aca_server_error: '服务商自己 5xx 了，换个时间再测。',
+			aca_circuit_open: '刚才连续报错触发了保护机制，去"系统状态"点一键修复即可恢复。',
+			aca_no_api_key: '密钥没保存成功或解不开，重新填一次再保存。',
 			aca_empty_response: '内容可能被服务商的审核策略拦了，换个说法或换个模型试试。'
 		};
 

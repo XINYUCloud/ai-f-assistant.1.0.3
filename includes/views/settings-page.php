@@ -1,11 +1,11 @@
 <?php
-// 变量都是从 ACA_Settings::render_settings_page() 传进来的：
-// $settings, $has_key, $masked, $has_github_token, $github_masked
+// 变量都是从 ACA_Settings::render_settings_page() 传进来的：$settings, $has_key, $masked
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
 $feature_defs = ACA_Prompts::get_builtin_prompts();
+$categories   = ACA_Prompts::get_categories();
 
 $updater          = ACA_Updater::instance();
 $latest_release   = $updater->get_latest_release();
@@ -16,6 +16,16 @@ $check_result     = ACA_Updater::get_check_result();
 $cache_ts         = 0;
 if ( ! is_wp_error( $latest_release ) && ! empty( $latest_release['fetched_at'] ) ) {
 	$cache_ts = (int) $latest_release['fetched_at'];
+}
+
+// 按分类把功能分堆，设置页和编辑器面板都按这个分组展示
+$grouped = array();
+foreach ( $feature_defs as $key => $item ) {
+	$cat = isset( $item['category'] ) ? $item['category'] : 'write';
+	if ( ! isset( $grouped[ $cat ] ) ) {
+		$grouped[ $cat ] = array();
+	}
+	$grouped[ $cat ][ $key ] = $item;
 }
 ?>
 <div class="wrap aca-settings-wrap">
@@ -79,6 +89,7 @@ if ( ! is_wp_error( $latest_release ) && ! empty( $latest_release['fetched_at'] 
 				<span class="aca-tab-dot" title="<?php esc_attr_e( '有新版本', 'ai-content-assistant' ); ?>"></span>
 			<?php endif; ?>
 		</a>
+		<a href="#aca-tab-health" class="nav-tab" data-tab="health"><?php esc_html_e( '系统状态', 'ai-content-assistant' ); ?></a>
 	</h2>
 
 	<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" id="aca-settings-form">
@@ -143,16 +154,40 @@ if ( ! is_wp_error( $latest_release ) && ! empty( $latest_release['fetched_at'] 
 				<tr>
 					<th scope="row"><?php esc_html_e( '启用功能', 'ai-content-assistant' ); ?></th>
 					<td>
-						<div class="aca-feature-grid">
-							<?php foreach ( $feature_defs as $key => $item ) : ?>
-								<label class="aca-feature-item">
-									<input type="checkbox" name="enabled_features[]" value="<?php echo esc_attr( $key ); ?>"
-										<?php checked( in_array( $key, (array) $settings['enabled_features'], true ) ); ?> />
-									<?php echo esc_html( $item['label'] ); ?>
-								</label>
-							<?php endforeach; ?>
-						</div>
-						<p class="description"><?php esc_html_e( '关掉的功能不会出现在编辑页的下拉里，接口层面也会拒绝调用。', 'ai-content-assistant' ); ?></p>
+						<p class="aca-feature-toolbar">
+							<button type="button" class="button button-small" id="aca-select-all-features"><?php esc_html_e( '全选', 'ai-content-assistant' ); ?></button>
+							<button type="button" class="button button-small" id="aca-clear-all-features"><?php esc_html_e( '全不选', 'ai-content-assistant' ); ?></button>
+							<span class="description">
+								<?php
+								printf(
+									/* translators: %d: 功能总数 */
+									esc_html__( '共 %d 个内置功能，按分类折叠展示。关掉的功能不会出现在编辑页下拉里，接口层面也会拒绝调用。', 'ai-content-assistant' ),
+									count( $feature_defs )
+								);
+								?>
+							</span>
+						</p>
+
+						<?php foreach ( $categories as $cat_key => $cat_label ) : ?>
+							<?php if ( empty( $grouped[ $cat_key ] ) ) : ?>
+								<?php continue; ?>
+							<?php endif; ?>
+							<div class="aca-feature-group">
+								<p class="aca-feature-group-title">
+									<?php echo esc_html( $cat_label ); ?>
+									<span class="description">（<?php echo (int) count( $grouped[ $cat_key ] ); ?>）</span>
+								</p>
+								<div class="aca-feature-grid">
+									<?php foreach ( $grouped[ $cat_key ] as $key => $item ) : ?>
+										<label class="aca-feature-item">
+											<input type="checkbox" name="enabled_features[]" value="<?php echo esc_attr( $key ); ?>"
+												<?php checked( in_array( $key, (array) $settings['enabled_features'], true ) ); ?> />
+											<?php echo esc_html( $item['label'] ); ?>
+										</label>
+									<?php endforeach; ?>
+								</div>
+							</div>
+						<?php endforeach; ?>
 					</td>
 				</tr>
 				<tr>
@@ -184,12 +219,51 @@ if ( ! is_wp_error( $latest_release ) && ! empty( $latest_release['fetched_at'] 
 				<tr>
 					<th scope="row"><label for="max_tokens"><?php esc_html_e( '最大 Token 数', 'ai-content-assistant' ); ?></label></th>
 					<td><input type="number" id="max_tokens" name="max_tokens" min="1" max="32000"
-						value="<?php echo esc_attr( $settings['max_tokens'] ); ?>" class="small-text" /></td>
+						value="<?php echo esc_attr( $settings['max_tokens'] ); ?>" class="small-text" />
+						<p class="description"><?php esc_html_e( '输出上限。扩写、长文翻译这类功能建议 3000 以上，太小会被截断。', 'ai-content-assistant' ); ?></p>
+					</td>
 				</tr>
 				<tr>
 					<th scope="row"><label for="timeout"><?php esc_html_e( '请求超时（秒）', 'ai-content-assistant' ); ?></label></th>
 					<td><input type="number" id="timeout" name="timeout" min="5" max="300"
 						value="<?php echo esc_attr( $settings['timeout'] ); ?>" class="small-text" /></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="max_input_chars"><?php esc_html_e( '单次处理字数上限', 'ai-content-assistant' ); ?></label></th>
+					<td>
+						<input type="number" id="max_input_chars" name="max_input_chars" min="1000" max="30000" step="500"
+							value="<?php echo esc_attr( $settings['max_input_chars'] ); ?>" class="small-text" />
+						<p class="description"><?php esc_html_e( '超过这个字数的内容会被截断后再发给模型，避免一次请求过大导致超时或费用失控。默认 8000。', 'ai-content-assistant' ); ?></p>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="retry_count"><?php esc_html_e( '失败自动重试', 'ai-content-assistant' ); ?></label></th>
+					<td>
+						<select id="retry_count" name="retry_count">
+							<?php foreach ( array( 0 => __( '不重试', 'ai-content-assistant' ), 1 => __( '重试 1 次（推荐）', 'ai-content-assistant' ), 2 => __( '重试 2 次', 'ai-content-assistant' ), 3 => __( '重试 3 次（较慢）', 'ai-content-assistant' ) ) as $rv => $rl ) : ?>
+								<option value="<?php echo esc_attr( $rv ); ?>" <?php selected( (int) $settings['retry_count'], (int) $rv ); ?>><?php echo esc_html( $rl ); ?></option>
+							<?php endforeach; ?>
+						</select>
+						<p class="description"><?php esc_html_e( '只在网络抖动、被限流、服务商 5xx 时重试；密钥错误、地址错误这类重试也没用，不会浪费时间。', 'ai-content-assistant' ); ?></p>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="min_interval"><?php esc_html_e( '最小调用间隔（秒）', 'ai-content-assistant' ); ?></label></th>
+					<td>
+						<input type="number" id="min_interval" name="min_interval" min="0" max="60"
+							value="<?php echo esc_attr( $settings['min_interval'] ); ?>" class="small-text" />
+						<p class="description"><?php esc_html_e( '同一用户两次调用之间的最短间隔，防止连点或脚本刷接口。0 表示不限制。', 'ai-content-assistant' ); ?></p>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><?php esc_html_e( '输出清洗', 'ai-content-assistant' ); ?></th>
+					<td>
+						<label>
+							<input type="hidden" name="strip_markdown" value="0" />
+							<input type="checkbox" name="strip_markdown" value="1" <?php checked( ! empty( $settings['strip_markdown'] ) ); ?> />
+							<?php esc_html_e( '自动去掉模型输出里的 ``` 代码围栏、"以下是改写后的内容："这类客套前后缀和行内 Markdown 标记', 'ai-content-assistant' ); ?>
+						</label>
+					</td>
 				</tr>
 				<tr>
 					<th scope="row"><label for="daily_quota"><?php esc_html_e( '每用户每日调用上限', 'ai-content-assistant' ); ?></label></th>
@@ -333,31 +407,6 @@ if ( ! is_wp_error( $latest_release ) && ! empty( $latest_release['fetched_at'] 
 						</label>
 					</td>
 				</tr>
-				<tr>
-					<th scope="row"><label for="github_repo"><?php esc_html_e( '更新源仓库', 'ai-content-assistant' ); ?></label></th>
-					<td>
-						<input type="text" id="github_repo" name="github_repo" class="regular-text"
-							value="<?php echo esc_attr( $settings['github_repo'] ); ?>" placeholder="owner/repo" />
-						<p class="description">
-							<?php esc_html_e( '默认指向插件官方仓库。如果你 fork 了自己维护，填 用户名/仓库名 即可（填整条 github.com 链接也行，会自动截取）。', 'ai-content-assistant' ); ?>
-						</p>
-					</td>
-				</tr>
-				<tr>
-					<th scope="row"><label for="github_token"><?php esc_html_e( 'GitHub Token（可选）', 'ai-content-assistant' ); ?></label></th>
-					<td>
-						<input type="password" id="github_token" name="github_token" class="regular-text" autocomplete="off"
-							placeholder="<?php echo $has_github_token ? esc_attr( $github_masked ) : 'ghp_xxxxxxxxxxxx'; ?>" value="" />
-						<?php if ( $has_github_token ) : ?>
-							<label style="margin-left:10px;">
-								<input type="checkbox" name="clear_github_token" value="1" /> <?php esc_html_e( '清除已保存的 Token', 'ai-content-assistant' ); ?>
-							</label>
-						<?php endif; ?>
-						<p class="description">
-							<?php esc_html_e( '公开仓库可以不填。填了能突破 GitHub 每小时 60 次的匿名限额，私有仓库则必须填一个有 repo 读取权限的 Token（同样加密存储）。', 'ai-content-assistant' ); ?>
-						</p>
-					</td>
-				</tr>
 			</table>
 
 			<h3><?php esc_html_e( '这个版本的更新说明', 'ai-content-assistant' ); ?></h3>
@@ -379,6 +428,10 @@ if ( ! is_wp_error( $latest_release ) && ! empty( $latest_release['fetched_at'] 
 
 	<div class="aca-tab-panel" id="aca-tab-logs" style="display:none;">
 		<?php ACA_Logger::instance()->render_admin_ui(); ?>
+	</div>
+
+	<div class="aca-tab-panel" id="aca-tab-health" style="display:none;">
+		<?php ACA_Health::instance()->render_admin_ui(); ?>
 	</div>
 
 	<div id="aca-test-modal-overlay" class="aca-modal-overlay" style="display:none;">
