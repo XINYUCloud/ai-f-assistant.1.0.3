@@ -191,4 +191,54 @@ class ACA_Text {
 		$parts = array_values( array_unique( $parts ) );
 		return array_slice( $parts, 0, max( 1, (int) $max ) );
 	}
+
+	/**
+	 * 1.2.1 安全修复：防止 CSV 公式注入（Excel / WPS 打开时单元格被当成公式执行）。
+	 *
+	 * 日志里的 model、错误信息、文章标题等字段可能带用户输入，若以 = + - @ 开头，
+	 * 导出后在表格软件里会变成公式。这里给危险开头的单元格加一个英文单引号前缀，
+	 * 表格软件会当纯文本显示，不影响数据本身含义。
+	 *
+	 * @param mixed $value
+	 * @return string
+	 */
+	public static function csv_cell( $value ) {
+		$value = (string) $value;
+		if ( '' === $value ) {
+			return $value;
+		}
+
+		// 去掉前导空白后判断首个有效字符，攻击常把公式藏在空格后面
+		$trimmed = ltrim( $value, " \t\n\r\0\x0B" );
+		if ( '' === $trimmed ) {
+			return $value;
+		}
+		$first = $trimmed[0];
+		if ( in_array( $first, array( '=', '+', '-', '@', "\t", "\r" ), true ) ) {
+			return "'" . $value;
+		}
+
+		return $value;
+	}
+
+	/**
+	 * 1.2.1 安全修复：接口地址只允许 http/https，挡掉 file:// / gopher:// 之类的协议。
+	 *
+	 * @param string $url
+	 * @return string 合法返回原地址，非法返回空串
+	 */
+	public static function safe_http_url( $url ) {
+		$url = trim( (string) $url );
+		if ( '' === $url ) {
+			return '';
+		}
+		$parts = wp_parse_url( $url );
+		if ( ! is_array( $parts ) || empty( $parts['scheme'] ) || empty( $parts['host'] ) ) {
+			return '';
+		}
+		if ( ! in_array( strtolower( $parts['scheme'] ), array( 'http', 'https' ), true ) ) {
+			return '';
+		}
+		return $url;
+	}
 }

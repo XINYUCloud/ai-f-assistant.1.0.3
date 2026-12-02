@@ -452,7 +452,9 @@ class ACA_Prompts {
 	}
 
 	public function handle_save_prompt() {
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		// 1.2.1 安全修复：Prompt 模板是全局共享的（所有作者的下拉框都能选到），
+		// 必须和设置页同级，只允许管理员增删改，避免低权限用户篡改他人的写作指令
+		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( '权限不足', 'ai-content-assistant' ) );
 		}
 		check_admin_referer( 'aca_save_prompt_action', 'aca_nonce' );
@@ -493,7 +495,8 @@ class ACA_Prompts {
 	}
 
 	public function handle_delete_prompt() {
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		// 1.2.1 安全修复：同 handle_save_prompt，全局模板仅管理员可删
+		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( '权限不足', 'ai-content-assistant' ) );
 		}
 		check_admin_referer( 'aca_delete_prompt_action', 'aca_nonce' );

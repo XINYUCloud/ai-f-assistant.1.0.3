@@ -4,7 +4,7 @@
 
 兼容任意遵循 OpenAI `/chat/completions` 格式的接口，包括 OpenAI 官方 API、Azure OpenAI 中转、DeepSeek、Moonshot（Kimi）、通义千问兼容模式以及自建网关。
 
-- 插件版本：`1.2.0`
+- 插件版本：`1.2.1`
 - 兼容 WordPress：`5.8+`
 - 兼容 PHP：`7.4+`
 - 许可证：GPL-2.0-or-later
@@ -34,7 +34,7 @@
 
 ### 方式一：后台上传（推荐）
 
-1. 从 [Releases](https://github.com/XINYUCloud/ai-f-assistant.1.0.3/releases) 下载 `ai-f-assistant-1.2.0.zip`。
+1. 从 [Releases](https://github.com/XINYUCloud/ai-f-assistant.1.0.3/releases) 下载 `ai-f-assistant-1.2.1.zip`。
 2. 进入 WordPress 后台 **插件 → 安装插件 → 上传插件**，选择该 zip 并安装。
 3. 启用插件。
 4. 进入 **设置 → AI 润色助手**，填写 AI 服务商配置。
@@ -181,7 +181,7 @@ for f in ai-f-assistant.php uninstall.php includes/*.php includes/views/*.php; d
 # 构建可安装的插件包（顶层目录必须是 ai-f-assistant）
 mkdir -p /tmp/ai-f-assistant
 cp -r ai-f-assistant.php uninstall.php readme.txt README.md includes assets LICENSE /tmp/ai-f-assistant/
-cd /tmp && zip -r ai-f-assistant-1.2.0.zip ai-f-assistant
+cd /tmp && zip -r ai-f-assistant-1.2.1.zip ai-f-assistant
 ```
 
 ## 常见问题
@@ -192,7 +192,7 @@ cd /tmp && zip -r ai-f-assistant-1.2.0.zip ai-f-assistant
 
 **API 密钥安全吗？**
 
-密钥使用 AES-256-CBC 加密，密钥派生自站点 `wp-config.php` 中的安全 salt。仅在发起请求时于服务器内存中临时解密，不会向前端展示明文。换过 salts 或迁移过主机后如提示"解密失败"，重新填一次密钥即可。
+密钥自 1.2.1 起使用 AES-256-GCM 带认证的加密（旧版 CBC 密文仍可解密，下次保存时平滑升级），密文被篡改会直接解密失败。密钥派生自站点 `wp-config.php` 中的安全 salt。仅在发起请求时于服务器内存中临时解密，不会向前端展示明文。换过 salts 或迁移过主机后如提示"解密失败"，重新填一次密钥即可。
 
 **测试连接提示接口没有返回合法 JSON？**
 
@@ -220,7 +220,15 @@ cd /tmp && zip -r ai-f-assistant-1.2.0.zip ai-f-assistant
 
 ## 更新日志
 
-完整版本记录见 [readme.txt](readme.txt)。当前 `1.2.0` 主要更新：
+完整版本记录见 [readme.txt](readme.txt)。当前 `1.2.1` 为安全补丁：
+
+- 密钥存储由 AES-256-CBC 升级为 AES-256-GCM 带认证加密，兼容旧密文
+- 导出 CSV 增加公式注入防护
+- API 地址与测试连接仅允许 http/https 协议
+- 自定义 Prompt 模板管理权限提升到管理员
+- AJAX nonce 校验显式判断返回值
+
+`1.2.0` 主要更新：
 
 - 新增 31 个写作功能，内置功能总数 44 个，按四类分组展示
 - 新增 `append`（固定追加文末）与 `slug`（写 URL 别名）两种落地方式

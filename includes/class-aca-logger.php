@@ -619,21 +619,22 @@ class ACA_Logger {
 			$user    = get_userdata( $row['user_id'] );
 			$fk      = $row['feature'];
 			$feature = isset( $feature_labels[ $fk ] ) ? $feature_labels[ $fk ] : $fk;
-			fputcsv( $out, array(
-				$row['created_at'],
-				(int) $row['user_id'],
-				$user ? $user->user_login : '',
-				(int) $row['post_id'],
-				$row['post_id'] ? get_the_title( $row['post_id'] ) : '',
-				$feature,
-				isset( $row['model'] ) ? $row['model'] : '',
-				(int) $row['prompt_tokens'],
-				(int) $row['completion_tokens'],
-				(int) $row['total_tokens'],
-				number_format( (float) $row['cost'], 6, '.', '' ),
-				'success' === $row['status'] ? __( '成功', 'ai-content-assistant' ) : __( '失败', 'ai-content-assistant' ),
-				$row['error_message'],
-			) );
+		// 1.2.1 安全修复：所有单元格过一遍 csv_cell，防止 =/+/-/@ 开头的公式注入
+		fputcsv( $out, array(
+			ACA_Text::csv_cell( $row['created_at'] ),
+			(int) $row['user_id'],
+			ACA_Text::csv_cell( $user ? $user->user_login : '' ),
+			(int) $row['post_id'],
+			ACA_Text::csv_cell( $row['post_id'] ? get_the_title( $row['post_id'] ) : '' ),
+			ACA_Text::csv_cell( $feature ),
+			ACA_Text::csv_cell( isset( $row['model'] ) ? $row['model'] : '' ),
+			(int) $row['prompt_tokens'],
+			(int) $row['completion_tokens'],
+			(int) $row['total_tokens'],
+			number_format( (float) $row['cost'], 6, '.', '' ),
+			'success' === $row['status'] ? __( '成功', 'ai-content-assistant' ) : __( '失败', 'ai-content-assistant' ),
+			ACA_Text::csv_cell( $row['error_message'] ),
+		) );
 		}
 
 		fclose( $out );

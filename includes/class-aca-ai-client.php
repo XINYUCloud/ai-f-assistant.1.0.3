@@ -50,6 +50,11 @@ class ACA_AI_Client {
 		if ( empty( $base_url ) ) {
 			return new WP_Error( 'aca_no_base_url', __( '还没填 API 接口地址，去设置页填一下。', 'ai-content-assistant' ) );
 		}
+
+		// 1.2.1 安全修复：只允许 http/https，挡掉 file:// / gopher:// 之类的协议
+		if ( '' === ACA_Text::safe_http_url( $base_url ) ) {
+			return new WP_Error( 'aca_bad_url_scheme', __( 'API 地址只支持 http:// 或 https:// 开头的网址。', 'ai-content-assistant' ) );
+		}
 		if ( empty( $api_key ) ) {
 			return new WP_Error( 'aca_no_api_key', __( 'API 密钥为空或解密失败，回设置页重新填一次密钥。', 'ai-content-assistant' ) );
 		}

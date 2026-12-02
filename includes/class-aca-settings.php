@@ -210,6 +210,10 @@ class ACA_Settings {
 		$existing = self::get_settings();
 
 		$base_url  = isset( $_POST['api_base_url'] ) ? esc_url_raw( trim( wp_unslash( $_POST['api_base_url'] ) ) ) : '';
+		// 1.2.1 安全修复：只接受 http/https，挡掉 file:// / gopher:// 等协议
+		if ( '' !== $base_url && '' === ACA_Text::safe_http_url( $base_url ) ) {
+			$base_url = '';
+		}
 		$model     = isset( $_POST['model'] ) ? sanitize_text_field( wp_unslash( $_POST['model'] ) ) : 'gpt-3.5-turbo';
 		$temp      = isset( $_POST['temperature'] ) ? (float) $_POST['temperature'] : 0.7;
 		$maxtok    = isset( $_POST['max_tokens'] ) ? absint( $_POST['max_tokens'] ) : 2000;
@@ -310,7 +314,11 @@ class ACA_Settings {
 		$overrides = array();
 
 		if ( isset( $_POST['api_base_url'] ) && '' !== trim( wp_unslash( $_POST['api_base_url'] ) ) ) {
-			$overrides['base_url'] = esc_url_raw( trim( wp_unslash( $_POST['api_base_url'] ) ) );
+			$candidate = esc_url_raw( trim( wp_unslash( $_POST['api_base_url'] ) ) );
+			// 1.2.1 安全修复：测试连接同样只允许 http/https
+			if ( '' !== ACA_Text::safe_http_url( $candidate ) ) {
+				$overrides['base_url'] = $candidate;
+			}
 		}
 
 		if ( isset( $_POST['model'] ) && '' !== trim( wp_unslash( $_POST['model'] ) ) ) {

@@ -3,7 +3,7 @@
  * Plugin Name:       AI 文章润色助手 (AI Content Assistant)
  * Plugin URI:        https://www.fohok.xin/product/ai-f-assistant
  * Description:       文章编辑页里塞一个AI助手，兼容OpenAI格式的/chat/completions接口。44 个内置写作功能：润色扩写续写、改写通俗化、导语结尾小标题、校对去冗余、逻辑与事实核查、术语表目录、SEO 标题/描述/关键词/别名/内链/体检、社交文案与短视频脚本等，支持写作风格预设与结果自动落地。
- * Version:           1.2.0
+ * Version:           1.2.1
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            fohok(open-fohok)
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'ACA_VERSION', '1.2.0' );
+define( 'ACA_VERSION', '1.2.1' );
 define( 'ACA_PLUGIN_FILE', __FILE__ );
 define( 'ACA_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ACA_PLUGIN_URL', plugin_dir_url( __FILE__ ) );

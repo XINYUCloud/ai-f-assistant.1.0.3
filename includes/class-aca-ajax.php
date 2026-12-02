@@ -89,7 +89,9 @@ class ACA_Ajax {
 	}
 
 	public function handle_process_text() {
-		$this->verify_nonce();
+		if ( ! $this->verify_nonce() ) {
+			return;
+		}
 
 		if ( ! current_user_can( 'edit_posts' ) ) {
 			$this->fail( __( '权限不足。', 'ai-content-assistant' ), 'aca_forbidden', 403 );
@@ -273,7 +275,9 @@ class ACA_Ajax {
 	 * 服务端写一次最稳。
 	 */
 	public function handle_apply_meta() {
-		$this->verify_nonce();
+		if ( ! $this->verify_nonce() ) {
+			return;
+		}
 
 		$post_id = isset( $_POST['post_id'] ) ? absint( $_POST['post_id'] ) : 0;
 		$field   = isset( $_POST['field'] ) ? sanitize_key( $_POST['field'] ) : '';
